@@ -1,0 +1,353 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum Role {
+  USER
+  ADMIN
+}
+
+enum DonghuaStatus {
+  ONGOING
+  COMPLETED
+  UPCOMING
+}
+
+enum ReactionType {
+  LIKE
+  DISLIKE
+}
+
+enum NotificationType {
+  REPLY
+  MENTION
+  LIKE
+  DISLIKE
+}
+
+model User {
+  id                String           @id @default(cuid())
+  name              String?
+  username          String?          @unique
+  email             String           @unique
+  emailVerified     DateTime?
+  image             String?          @db.Text
+  passwordHash      String?
+  bio               String?
+  role              Role             @default(USER)
+  isSuspended       Boolean          @default(false)
+  isChatMuted       Boolean          @default(false)
+
+  // Sistem Border Avatar Kultivasi
+  activeBorder      String           @default("qi-condensation")
+  ownedBorders      String[]         @default(["qi-condensation"])
+
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  accounts          Account[]
+  sessions          Session[]
+  watchHistory      WatchHistory[]
+  watchProgress     WatchProgress[]
+  watchlist         Watchlist[]
+  favorites         Favorite[]
+  comments          EpisodeComment[]
+  chatMessages      ChatMessage[]
+  chatReactions     ChatReaction[]
+  notifications     Notification[]   @relation("NotificationRecipient")
+  sentNotifications Notification[]   @relation("NotificationActor")
+
+  @@index([email])
+  @@index([username])
+}
+
+model Account {
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([provider, providerAccountId])
+}
+
+model Session {
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Donghua {
+  id            String         @id @default(cuid())
+  slug          String         @unique
+  sourceUrl     String?        @unique
+  sourceName    String?
+  anilistId     Int?           @unique
+  title         String
+  altTitle      String?
+  synopsis      String?        @db.Text
+  posterUrl     String?
+  bannerUrl     String?
+  trailerUrl    String?
+  studio        String?
+  releaseYear   Int?
+  type          String         @default("ONA")
+  status        DonghuaStatus  @default(ONGOING)
+  totalEpisodes Int?
+  duration      String?
+  rating        Float          @default(0)
+  viewsCount    Int            @default(0)
+  isFeatured    Boolean        @default(false)
+  isTrending    Boolean        @default(false)
+  lastScrapedAt DateTime?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  genres        DonghuaGenre[]
+  episodes      Episode[]
+  watchlist     Watchlist[]
+  favorites     Favorite[]
+
+  @@index([status, updatedAt])
+  @@index([isFeatured, isTrending])
+  @@index([title])
+}
+
+model Genre {
+  id       String         @id @default(cuid())
+  name     String         @unique
+  slug     String         @unique
+  donghuas DonghuaGenre[]
+}
+
+model DonghuaGenre {
+  donghuaId String
+  genreId   String
+
+  donghua   Donghua @relation(fields: [donghuaId], references: [id], onDelete: Cascade)
+  genre     Genre   @relation(fields: [genreId], references: [id], onDelete: Cascade)
+
+  @@id([donghuaId, genreId])
+}
+
+model Episode {
+  id              String            @id @default(cuid())
+  donghuaId       String
+  episodeNumber   Float
+  slug            String
+  title           String
+  sourceUrl       String?           @unique
+  releaseDateText String?
+  durationSeconds Int               @default(1440)
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  donghua         Donghua           @relation(fields: [donghuaId], references: [id], onDelete: Cascade)
+  streams         StreamingSource[]
+  downloads       DownloadLink[]
+  watchProgress   WatchProgress[]
+  watchHistory    WatchHistory[]
+  comments        EpisodeComment[]
+  brokenReports   BrokenReport[]
+
+  @@unique([donghuaId, episodeNumber])
+  @@unique([donghuaId, slug])
+  @@index([donghuaId, createdAt])
+}
+
+model StreamingSource {
+  id        String   @id @default(cuid())
+  episodeId String
+  label     String
+  streamUrl String
+  isHls     Boolean  @default(false)
+  priority  Int      @default(0)
+  createdAt DateTime @default(now())
+
+  episode   Episode  @relation(fields: [episodeId], references: [id], onDelete: Cascade)
+
+  @@index([episodeId])
+}
+
+model DownloadLink {
+  id        String  @id @default(cuid())
+  episodeId String
+  quality   String
+  host      String
+  url       String
+
+  episode   Episode @relation(fields: [episodeId], references: [id], onDelete: Cascade)
+
+  @@index([episodeId])
+}
+
+model EpisodeComment {
+  id        String   @id @default(cuid())
+  episodeId String
+  userId    String
+  content   String   @db.Text
+  isEdited  Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  episode   Episode  @relation(fields: [episodeId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([episodeId, createdAt])
+}
+
+model ChatChannel {
+  id          String        @id @default(cuid())
+  slug        String        @unique
+  name        String
+  description String?
+  adminOnly   Boolean       @default(false)
+  isLocked    Boolean       @default(false)
+  order       Int           @default(0)
+  createdAt   DateTime      @default(now())
+
+  messages    ChatMessage[]
+}
+
+model ChatMessage {
+  id            String         @id @default(cuid())
+  channelId     String
+  userId        String
+  content       String?        @db.Text
+  imageUrl      String?        @db.Text
+  replyToId     String?
+  isEdited      Boolean        @default(false)
+  isPinned      Boolean        @default(false)
+  isDeleted     Boolean        @default(false)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  channel       ChatChannel    @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  replyTo       ChatMessage?   @relation("MessageReplies", fields: [replyToId], references: [id], onDelete: SetNull)
+  replies       ChatMessage[]  @relation("MessageReplies")
+  reactions     ChatReaction[]
+  notifications Notification[]
+
+  @@index([channelId, createdAt])
+  @@index([channelId, isPinned])
+}
+
+model ChatReaction {
+  id        String       @id @default(cuid())
+  messageId String
+  userId    String
+  type      ReactionType
+
+  message   ChatMessage  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user      User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, userId])
+}
+
+model Notification {
+  id          String           @id @default(cuid())
+  recipientId String
+  actorId     String
+  type        NotificationType
+  channelId   String
+  messageId   String
+  isRead      Boolean          @default(false)
+  createdAt   DateTime         @default(now())
+
+  recipient   User             @relation("NotificationRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+  actor       User             @relation("NotificationActor", fields: [actorId], references: [id], onDelete: Cascade)
+  message     ChatMessage      @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@index([recipientId, isRead, createdAt])
+}
+
+model WatchProgress {
+  id              String   @id @default(cuid())
+  userId          String
+  episodeId       String
+  progressSeconds Int      @default(0)
+  totalSeconds    Int      @default(0)
+  isCompleted     Boolean  @default(false)
+  updatedAt       DateTime @updatedAt
+
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  episode         Episode  @relation(fields: [episodeId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, episodeId])
+  @@index([userId, updatedAt])
+}
+
+model WatchHistory {
+  id        String   @id @default(cuid())
+  userId    String
+  episodeId String
+  watchedAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  episode   Episode  @relation(fields: [episodeId], references: [id], onDelete: Cascade)
+
+  @@index([userId, watchedAt])
+}
+
+model Watchlist {
+  userId    String
+  donghuaId String
+  addedAt   DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  donghua   Donghua  @relation(fields: [donghuaId], references: [id], onDelete: Cascade)
+
+  @@id([userId, donghuaId])
+}
+
+model Favorite {
+  userId    String
+  donghuaId String
+  addedAt   DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  donghua   Donghua  @relation(fields: [donghuaId], references: [id], onDelete: Cascade)
+
+  @@id([userId, donghuaId])
+}
+
+model BrokenReport {
+  id         String   @id @default(cuid())
+  episodeId  String
+  serverName String
+  note       String?
+  isResolved Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  episode    Episode  @relation(fields: [episodeId], references: [id], onDelete: Cascade)
+
+  @@index([isResolved, createdAt])
+}
+
+model SiteSetting {
+  key       String   @id
+  value     String   @db.Text
+  updatedAt DateTime @updatedAt
+}

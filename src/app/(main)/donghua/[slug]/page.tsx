@@ -1,0 +1,258 @@
+import React from "react";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { Play, Star, Tv, Calendar, Sparkles, ArrowLeft } from "lucide-react";
+import { prisma } from "@/lib/prisma";
+import { scraperManager } from "@/scrapers";
+import { enrichWithAniList } from "@/scrapers/anilist.provider";
+import { EpisodeList } from "@/components/donghua/EpisodeList";
+
+interface DonghuaDetailPageProps {
+  params: Promise<{ slug: string }>;
+}
+
+export default async function DonghuaDetailPage({ params }: DonghuaDetailPageProps) {
+  const { slug } = await params;
+
+  // 1. Cari record di Neon PostgreSQL
+  let donghua = await prisma.donghua.findUnique({
+    where: { slug },
+    include: {
+      episodes: { orderBy: { episodeNumber: "desc" } },
+      genres: { include: { genre: true } },
+    },
+  });
+
+  // 2. Jika belum ada di DB, cari lewat scraper berdasarkan kata kunci slug
+  if (!donghua) {
+    const searchHits = await scraperManager.search(slug.replace(/-/g, " "));
+    const matched = searchHits.find((item) => item.slug === slug) || searchHits[0];
+    if (!matched) notFound();
+
+    donghua = await prisma.donghua.upsert({
+      where: { slug },
+      update: { sourceUrl: matched.url, sourceName: matched.source },
+      create: {
+        slug,
+        title: matched.title,
+        sourceUrl: matched.url,
+        sourceName: matched.source,
+        posterUrl: matched.cover || null,
+        type: matched.type || "ONA",
+      },
+      include: {
+        episodes: { orderBy: { episodeNumber: "desc" } },
+        genres: { include: { genre: true } },
+      },
+    });
+  }
+
+  // 3. Sinkronkan detail & daftar episode terbaru jika memiliki sourceUrl
+  const shouldRefresh =
+    donghua.sourceUrl &&
+    (!donghua.lastScrapedAt ||
+      Date.now() - donghua.lastScrapedAt.getTime() > 1000 * 60 * 30 ||
+      donghua.episodes.length === 0);
+
+  if (shouldRefresh && donghua.sourceUrl) {
+    try {
+      const [detail, anilist] = await Promise.all([
+        scraperManager.getDetail(donghua.sourceUrl),
+        donghua.anilistId ? Promise.resolve(null) : enrichWithAniList(donghua.title),
+      ]);
+
+      // Simpan semua episode hasil scrape ke Neon PostgreSQL
+      if (detail.episodes.length > 0) {
+        await Promise.allSettled(
+          detail.episodes.map((ep) =>
+            prisma.episode.upsert({
+              where: {
+                donghuaId_slug: {
+                  donghuaId: donghua!.id,
+                  slug: ep.slug,
+                },
+              },
+              update: {
+                title: ep.title,
+                sourceUrl: ep.url,
+                releaseDateText: ep.date || undefined,
+              },
+              create: {
+                donghuaId: donghua!.id,
+                episodeNumber: ep.episodeNumber,
+                slug: ep.slug,
+                title: ep.title,
+                sourceUrl: ep.url,
+                releaseDateText: ep.date || null,
+              },
+            })
+          )
+        );
+      }
+
+      donghua = await prisma.donghua.update({
+        where: { id: donghua.id },
+        data: {
+          title: detail.title || donghua.title,
+          altTitle: detail.altTitle || donghua.altTitle,
+          synopsis: detail.synopsis || donghua.synopsis,
+          posterUrl: detail.cover || anilist?.coverUrl || donghua.posterUrl,
+          bannerUrl: anilist?.bannerUrl || donghua.bannerUrl,
+          anilistId: anilist?.anilistId || donghua.anilistId,
+          studio: anilist?.studio || detail.info["Studio"] || donghua.studio,
+          releaseYear: anilist?.releaseYear || donghua.releaseYear,
+          rating: detail.rating || anilist?.rating || donghua.rating,
+          lastScrapedAt: new Date(),
+        },
+        include: {
+          episodes: { orderBy: { episodeNumber: "desc" } },
+          genres: { include: { genre: true } },
+        },
+      });
+    } catch (err) {
+      console.warn("[DonghuaDetail] Gagal refresh scrape, menggunakan cache DB:", err);
+    }
+  }
+
+  const safePoster = donghua.posterUrl
+    ? `/api/image-proxy?url=${encodeURIComponent(donghua.posterUrl)}`
+    : "/images/placeholder-poster.webp";
+
+  const safeBanner = donghua.bannerUrl || safePoster;
+  const firstEpisode =
+    donghua.episodes[donghua.episodes.length - 1] || donghua.episodes[0];
+  const latestEpisode = donghua.episodes[0];
+
+  return (
+    <div className="pb-12">
+      {/* Banner Header */}
+      <div className="relative h-64 sm:h-80 w-full overflow-hidden bg-zinc-900">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={safeBanner}
+          alt={donghua.title}
+          className="h-full w-full object-cover object-center opacity-40 blur-[1px]"
+        />
+        <div className="absolute inset-0 bg-gradient-to-t from-[#09090B] via-[#09090B]/70 to-black/40" />
+
+        <div className="absolute left-4 top-4 sm:left-8 sm:top-6 z-10">
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1.5 rounded-full bg-black/60 border border-white/10 px-3.5 py-1.5 text-xs font-semibold text-zinc-200 backdrop-blur-md hover:border-violet-500"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" /> Kembali
+          </Link>
+        </div>
+      </div>
+
+      {/* Detail Info Card */}
+      <div className="mx-auto max-w-6xl px-4 sm:px-6 -mt-28 sm:-mt-36 relative z-10 space-y-8">
+        <div className="flex flex-col sm:flex-row gap-6">
+          {/* Poster */}
+          <div className="mx-auto sm:mx-0 w-40 sm:w-52 shrink-0">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={safePoster}
+              alt={donghua.title}
+              className="aspect-[3/4] w-full rounded-2xl object-cover border border-white/15 shadow-2xl bg-[#18181B]"
+            />
+          </div>
+
+          {/* Metadata & Sinopsis */}
+          <div className="flex-1 space-y-4 text-center sm:text-left">
+            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+              <span className="rounded-md bg-violet-600/20 border border-violet-500/40 px-2.5 py-0.5 text-xs font-bold text-violet-300">
+                {donghua.status}
+              </span>
+              <span className="rounded-md bg-white/10 px-2.5 py-0.5 text-xs font-semibold text-zinc-300">
+                {donghua.type}
+              </span>
+              {donghua.rating > 0 && (
+                <span className="inline-flex items-center gap-1 rounded-md bg-amber-500/15 border border-amber-500/30 px-2.5 py-0.5 text-xs font-bold text-amber-300">
+                  <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
+                  {donghua.rating}
+                </span>
+              )}
+            </div>
+
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-white leading-tight">
+              {donghua.title}
+            </h1>
+
+            {donghua.altTitle && (
+              <p className="text-xs text-zinc-400">{donghua.altTitle}</p>
+            )}
+
+            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-4 text-xs text-zinc-400">
+              {donghua.studio && (
+                <span className="inline-flex items-center gap-1.5">
+                  <Sparkles className="h-3.5 w-3.5 text-violet-400" />
+                  {donghua.studio}
+                </span>
+              )}
+              {donghua.releaseYear && (
+                <span className="inline-flex items-center gap-1.5">
+                  <Calendar className="h-3.5 w-3.5 text-violet-400" />
+                  {donghua.releaseYear}
+                </span>
+              )}
+              <span className="inline-flex items-center gap-1.5">
+                <Tv className="h-3.5 w-3.5 text-violet-400" />
+                {donghua.episodes.length} Episode
+              </span>
+            </div>
+
+            {/* Action Buttons */}
+            {latestEpisode && (
+              <div className="flex flex-wrap items-center justify-center sm:justify-start gap-3 pt-2">
+                <Link
+                  href={`/watch/${donghua.slug}/${latestEpisode.slug}`}
+                  className="inline-flex items-center gap-2 rounded-full bg-violet-600 px-6 py-2.5 text-sm font-bold text-white shadow-[0_0_20px_rgba(124,58,237,0.45)] hover:bg-violet-500 transition"
+                >
+                  <Play className="h-4 w-4 fill-white" />
+                  Tonton Ep {latestEpisode.episodeNumber}
+                </Link>
+
+                {firstEpisode && firstEpisode.slug !== latestEpisode.slug && (
+                  <Link
+                    href={`/watch/${donghua.slug}/${firstEpisode.slug}`}
+                    className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-[#18181B] px-5 py-2.5 text-sm font-semibold text-zinc-200 hover:border-violet-500/50 transition"
+                  >
+                    Mulai Ep {firstEpisode.episodeNumber}
+                  </Link>
+                )}
+              </div>
+            )}
+
+            {/* Sinopsis */}
+            {donghua.synopsis && (
+              <div className="rounded-2xl border border-white/[0.06] bg-[#18181B]/80 p-4 text-left">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
+                  Sinopsis
+                </h3>
+                <p className="text-xs sm:text-sm leading-relaxed text-zinc-300">
+                  {donghua.synopsis}
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Daftar Episode */}
+        <div className="rounded-3xl border border-white/[0.06] bg-[#18181B]/60 p-4 sm:p-6">
+          <EpisodeList
+            donghuaSlug={donghua.slug}
+            episodes={donghua.episodes.map((ep) => ({
+              id: ep.id,
+              num: String(ep.episodeNumber),
+              episodeNumber: ep.episodeNumber,
+              slug: ep.slug,
+              title: ep.title,
+              date: ep.releaseDateText,
+            }))}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}

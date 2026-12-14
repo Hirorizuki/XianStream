@@ -1,0 +1,74 @@
+import React from "react";
+import Link from "next/link";
+import { Play } from "lucide-react";
+import { ScrapedCatalogItem } from "@/scrapers/types";
+
+interface DonghuaCardProps {
+  item: ScrapedCatalogItem;
+  rank?: number;
+}
+
+export function DonghuaCard({ item, rank }: DonghuaCardProps) {
+  const safeCover = item.cover
+    ? `/api/image-proxy?url=${encodeURIComponent(item.cover)}`
+    : "/images/placeholder-poster.webp";
+
+  return (
+    <Link
+      href={`/donghua/${item.slug}`}
+      className="group relative flex flex-col overflow-hidden rounded-2xl border border-white/[0.06] bg-[#18181B] transition-all duration-300 hover:-translate-y-1 hover:border-violet-500/40 hover:shadow-[0_8px_24px_rgba(124,58,237,0.18)]"
+    >
+      {/* Poster Container */}
+      <div className="relative aspect-[3/4] w-full overflow-hidden bg-zinc-900">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={safeCover}
+          alt={item.title}
+          loading="lazy"
+          className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+        />
+
+        {/* Gradient Bawah */}
+        <div className="absolute inset-0 bg-gradient-to-t from-[#09090B] via-transparent to-black/30 opacity-90" />
+
+        {/* Rank Badge (Opsional untuk Trending) */}
+        {typeof rank === "number" && (
+          <div className="absolute left-2.5 top-2.5 flex h-7 w-7 items-center justify-center rounded-lg bg-violet-600 text-xs font-extrabold text-white shadow-lg">
+            #{rank}
+          </div>
+        )}
+
+        {/* Type Badge */}
+        {item.type && !rank && (
+          <span className="absolute left-2.5 top-2.5 rounded-md bg-black/70 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-zinc-200 backdrop-blur-md border border-white/10">
+            {item.type}
+          </span>
+        )}
+
+        {/* Episode Badge */}
+        {item.epBadge && (
+          <span className="absolute bottom-2.5 left-2.5 rounded-md bg-violet-600/90 px-2 py-0.5 text-[11px] font-bold text-white shadow">
+            {item.epBadge}
+          </span>
+        )}
+
+        {/* Hover Play Overlay */}
+        <div className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 transition-opacity duration-300 group-hover:opacity-100">
+          <div className="flex h-11 w-11 items-center justify-center rounded-full bg-violet-600 text-white shadow-[0_0_20px_rgba(124,58,237,0.8)]">
+            <Play className="h-5 w-5 fill-white ml-0.5" />
+          </div>
+        </div>
+      </div>
+
+      {/* Info Title */}
+      <div className="flex flex-1 flex-col justify-between p-3">
+        <h3 className="line-clamp-2 text-xs sm:text-sm font-semibold leading-snug text-zinc-100 group-hover:text-violet-300 transition-colors">
+          {item.title}
+        </h3>
+        <span className="mt-1.5 text-[10px] font-medium text-zinc-500">
+          Sub Indo • {item.source}
+        </span>
+      </div>
+    </Link>
+  );
+}

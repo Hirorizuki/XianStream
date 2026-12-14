@@ -1,0 +1,208 @@
+import React from "react";
+import Link from "next/link";
+import { Search, Calendar, Flame, TrendingUp } from "lucide-react";
+import { scraperManager } from "@/scrapers";
+import { prisma } from "@/lib/prisma";
+import { DonghuaCard } from "@/components/donghua/DonghuaCard";
+
+export const revalidate = 600;
+
+const DAY_LABELS_ID: Record<string, string> = {
+  Monday: "Senin",
+  Tuesday: "Selasa",
+  Wednesday: "Rabu",
+  Thursday: "Kamis",
+  Friday: "Jumat",
+  Saturday: "Sabtu",
+  Sunday: "Minggu",
+};
+
+interface ExplorePageProps {
+  searchParams: Promise<{ q?: string; tab?: string; page?: string }>;
+}
+
+export default async function ExplorePage({ searchParams }: ExplorePageProps) {
+  const params = await searchParams;
+  const query = params.q?.trim() || "";
+  const tab = query ? "search" : params.tab || "ongoing";
+  const page = Math.max(1, Number(params.page || 1));
+
+  let items = [];
+  let scheduleGroups = [];
+
+  if (query) {
+    items = await scraperManager.search(query);
+  } else if (tab === "schedule") {
+    scheduleGroups = await scraperManager.getSchedule();
+  } else if (tab === "popular") {
+    items = await scraperManager.getCatalog("popular", page);
+  } else {
+    items = await scraperManager.getCatalog("ongoing", page);
+  }
+
+  // Simpan slug <-> sourceUrl hasil pencarian ke Neon PostgreSQL
+  if (items.length > 0) {
+    await Promise.allSettled(
+      items.map((item) =>
+        prisma.donghua.upsert({
+          where: { slug: item.slug },
+          update: {
+            sourceUrl: item.url,
+            sourceName: item.source,
+            posterUrl: item.cover || undefined,
+          },
+          create: {
+            slug: item.slug,
+            title: item.title,
+            sourceUrl: item.url,
+            sourceName: item.source,
+            posterUrl: item.cover || null,
+            type: item.type || "ONA",
+          },
+        })
+      )
+    );
+  }
+
+  return (
+    <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 space-y-6">
+      {/* Search Bar */}
+      <form action="/explore" method="GET" className="relative">
+        <Search className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-zinc-500" />
+        <input
+          type="text"
+          name="q"
+          defaultValue={query}
+          placeholder="Cari judul donghua (contoh: Soul Land, Battle Through the Heavens)..."
+          className="w-full rounded-2xl border border-white/10 bg-[#18181B] py-3.5 pl-12 pr-24 text-sm text-white placeholder:text-zinc-500 focus:border-violet-500 focus:outline-none"
+        />
+        <button
+          type="submit"
+          className="absolute right-2 top-1/2 -translate-y-1/2 rounded-xl bg-violet-600 px-4 py-2 text-xs font-bold text-white hover:bg-violet-500 transition"
+        >
+          Cari
+        </button>
+      </form>
+
+      {/* Filter Tabs */}
+      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+        <Link
+          href="/explore?tab=ongoing"
+          className={`inline-flex items-center gap-1.5 shrink-0 rounded-full px-4 py-2 text-xs font-bold transition ${
+            tab === "ongoing"
+              ? "bg-violet-600 text-white"
+              : "bg-[#18181B] text-zinc-400 border border-white/10 hover:text-white"
+          }`}
+        >
+          <Flame className="h-3.5 w-3.5" /> Ongoing
+        </Link>
+
+        <Link
+          href="/explore?tab=popular"
+          className={`inline-flex items-center gap-1.5 shrink-0 rounded-full px-4 py-2 text-xs font-bold transition ${
+            tab === "popular"
+              ? "bg-violet-600 text-white"
+              : "bg-[#18181B] text-zinc-400 border border-white/10 hover:text-white"
+          }`}
+        >
+          <TrendingUp className="h-3.5 w-3.5" /> Terpopuler
+        </Link>
+
+        <Link
+          href="/explore?tab=schedule"
+          className={`inline-flex items-center gap-1.5 shrink-0 rounded-full px-4 py-2 text-xs font-bold transition ${
+            tab === "schedule"
+              ? "bg-violet-600 text-white"
+              : "bg-[#18181B] text-zinc-400 border border-white/10 hover:text-white"
+          }`}
+        >
+          <Calendar className="h-3.5 w-3.5" /> Jadwal Rilis
+        </Link>
+      </div>
+
+      {/* Konten Berdasarkan Tab */}
+      {tab === "schedule" ? (
+        <div className="space-y-8">
+          {scheduleGroups.length > 0 ? (
+            scheduleGroups.map((group) => (
+              <div key={group.day} className="space-y-3">
+                <h2 className="text-base font-bold text-violet-300 border-l-4 border-violet-500 pl-3">
+                  {DAY_LABELS_ID[group.day] || group.day} ({group.items.length})
+                </h2>
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3.5">
+                  {group.items.map((item) => (
+                    <DonghuaCard
+                      key={item.slug}
+                      item={{
+                        title: item.title,
+                        slug: item.slug,
+                        url: item.url,
+                        cover: item.cover,
+                        type: "Schedule",
+                        epBadge: DAY_LABELS_ID[group.day] || group.day,
+                        source: "XianStream",
+                      }}
+                    />
+                  ))}
+                </div>
+              </div>
+            ))
+          ) : (
+            <div className="rounded-2xl border border-white/10 bg-[#18181B] p-10 text-center text-sm text-zinc-400">
+              Jadwal rilis mingguan belum tersedia saat ini.
+            </div>
+          )}
+        </div>
+      ) : (
+        <>
+          {query && (
+            <p className="text-xs text-zinc-400">
+              Menampilkan hasil pencarian untuk:{" "}
+              <span className="font-bold text-white">&ldquo;{query}&rdquo;</span>
+            </p>
+          )}
+
+          {items.length > 0 ? (
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3.5 sm:gap-4">
+              {items.map((item) => (
+                <DonghuaCard key={item.slug} item={item} />
+              ))}
+            </div>
+          ) : (
+            <div className="rounded-2xl border border-white/10 bg-[#18181B] p-12 text-center space-y-2">
+              <p className="text-sm font-semibold text-zinc-200">
+                Donghua tidak ditemukan
+              </p>
+              <p className="text-xs text-zinc-500">
+                Coba gunakan kata kunci judul berbahasa Inggris atau Romaji.
+              </p>
+            </div>
+          )}
+
+          {/* Pagination Sederhana */}
+          {!query && items.length > 0 && (
+            <div className="flex items-center justify-center gap-3 pt-4">
+              {page > 1 && (
+                <Link
+                  href={`/explore?tab=${tab}&page=${page - 1}`}
+                  className="rounded-xl border border-white/10 bg-[#18181B] px-4 py-2 text-xs font-semibold text-zinc-200 hover:border-violet-500"
+                >
+                  Sebelumnya
+                </Link>
+              )}
+              <span className="text-xs font-bold text-violet-400">
+                Halaman {page}
+              </span>
+              <Link
+                href={`/explore?tab=${tab}&page=${page + 1}`}
+                className="rounded-xl border border-white/10 bg-[#18181B] px-4 py-2 text-xs font-semibold text-zinc-200 hover:border-violet-500"
+              >
+                Berikutnya
+              </Link>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

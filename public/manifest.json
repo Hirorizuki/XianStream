@@ -1,0 +1,17 @@
+{
+  "name": "XianStream — Donghua Streaming Platform",
+  "short_name": "XianStream",
+  "description": "Platform streaming donghua subtitle Indonesia modern, cepat, dan komunitas kultivator.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#09090B",
+  "theme_color": "#7C3AED",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "/images/logo.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
