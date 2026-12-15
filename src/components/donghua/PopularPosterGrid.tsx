@@ -27,49 +27,110 @@ export function PopularPosterGrid() {
         </h2>
       </div>
 
+      <style jsx>{`
+        @keyframes orbitClockwise {
+          0% {
+            transform: translate(-50%, -50%) rotate(0deg);
+          }
+          100% {
+            transform: translate(-50%, -50%) rotate(360deg);
+          }
+        }
+
+        @keyframes orbitCounterClockwise {
+          0% {
+            transform: translate(-50%, -50%) rotate(360deg);
+          }
+          100% {
+            transform: translate(-50%, -50%) rotate(0deg);
+          }
+        }
+
+        .yang-orbit {
+          position: absolute;
+          left: 50%;
+          top: 50%;
+          width: 240%;
+          height: 240%;
+          background: conic-gradient(
+            from 0deg,
+            transparent 0deg,
+            transparent 290deg,
+            rgba(255, 255, 255, 0.25) 315deg,
+            rgba(250, 204, 21, 0.85) 340deg,
+            rgba(255, 255, 255, 0.95) 352deg,
+            transparent 360deg
+          );
+          animation: orbitClockwise 9s linear infinite;
+          will-change: transform;
+        }
+
+        .yin-orbit {
+          position: absolute;
+          left: 50%;
+          top: 50%;
+          width: 240%;
+          height: 240%;
+          background: conic-gradient(
+            from 180deg,
+            transparent 0deg,
+            transparent 290deg,
+            rgba(99, 102, 241, 0.35) 315deg,
+            rgba(168, 85, 247, 0.9) 340deg,
+            rgba(192, 132, 252, 0.95) 352deg,
+            transparent 360deg
+          );
+          animation: orbitCounterClockwise 9s linear infinite;
+          will-change: transform;
+        }
+      `}</style>
+
+      {/* Bingkai luar dengan efek cahaya Yin & Yang berlawanan arah */}
       <div
         onClick={() => setHighlighted((prev) => !prev)}
-        className={`group relative w-full overflow-hidden rounded-2xl border bg-[#18181B] select-none transition-all duration-300 ${
+        className={`group relative w-full overflow-hidden rounded-2xl p-[2px] select-none transition-all duration-300 ${
           highlighted
-            ? "border-violet-500/70 shadow-[0_0_28px_rgba(124,58,237,0.28)]"
-            : "border-white/10 shadow-[0_10px_28px_rgba(0,0,0,0.45)] hover:border-violet-500/45"
+            ? "shadow-[0_0_28px_rgba(139,92,246,0.35)]"
+            : "shadow-[0_10px_28px_rgba(0,0,0,0.5)] hover:shadow-[0_0_24px_rgba(124,58,237,0.28)]"
         }`}
       >
-        {/* Poster utuh tanpa dipisah */}
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          src={activeSrc}
-          alt="Donghua Populer"
-          onError={() => {
-            if (!useFallback) setUseFallback(true);
-          }}
-          className="block w-full h-auto object-cover"
-        />
-
-        {/* Efek gradasi lembut di sisi kiri, kanan, dan bawah */}
-        <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#09090B]/55 via-transparent to-[#09090B]/55" />
-        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#09090B]/70 via-transparent to-black/25" />
-
-        {/* Efek glow tipis di sisi tepi dalam */}
+        {/* Cahaya Yang (searah jarum jam: terang/keemasan lembut) */}
         <div
-          className={`pointer-events-none absolute inset-0 rounded-2xl ring-1 ring-inset transition-all duration-300 ${
-            highlighted
-              ? "ring-violet-400/50 shadow-[inset_0_0_24px_rgba(139,92,246,0.25)]"
-              : "ring-white/10 group-hover:ring-violet-400/35 group-hover:shadow-[inset_0_0_18px_rgba(124,58,237,0.16)]"
+          aria-hidden="true"
+          className={`pointer-events-none yang-orbit transition-opacity duration-300 ${
+            highlighted ? "opacity-100" : "opacity-80 group-hover:opacity-100"
           }`}
         />
 
-        {/* Label tulisan Donghua Populer */}
-        <div className="pointer-events-none absolute left-3 top-3 z-10">
-          <span
-            className={`inline-flex items-center rounded-lg border px-2.5 py-1 text-[11px] font-bold tracking-wide backdrop-blur-md transition-colors duration-300 ${
+        {/* Cahaya Yin (berlawanan arah jarum jam: violet/indigo) */}
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none yin-orbit transition-opacity duration-300 ${
+            highlighted ? "opacity-100" : "opacity-80 group-hover:opacity-100"
+          }`}
+        />
+
+        {/* Wadah dalam poster */}
+        <div className="relative w-full overflow-hidden rounded-[14px] bg-[#18181B]">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={activeSrc}
+            alt="Donghua Populer"
+            onError={() => {
+              if (!useFallback) setUseFallback(true);
+            }}
+            className="block w-full h-auto object-cover"
+          />
+
+          {/* Gradasi halus di sisi kiri & kanan agar menyatu dengan frame */}
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#09090B]/45 via-transparent to-[#09090B]/45" />
+          <div
+            className={`pointer-events-none absolute inset-0 rounded-[14px] transition-shadow duration-300 ${
               highlighted
-                ? "border-violet-400/70 bg-violet-600/90 text-white"
-                : "border-violet-500/35 bg-zinc-950/75 text-violet-200 group-hover:border-violet-400/60 group-hover:bg-violet-600/85 group-hover:text-white"
+                ? "shadow-[inset_0_0_20px_rgba(168,85,247,0.25)]"
+                : "shadow-[inset_0_0_14px_rgba(0,0,0,0.35)]"
             }`}
-          >
-            Donghua Populer
-          </span>
+          />
         </div>
       </div>
     </section>
