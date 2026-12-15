@@ -1,6 +1,11 @@
 import { DonghuaStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { ScrapedCatalogItem, ScrapedDonghuaDetail } from "@/scrapers/types";
+import { scraperManager } from "@/scrapers";
+import {
+  ScrapedCatalogItem,
+  ScrapedDonghuaDetail,
+  ScrapedEpisodeStream,
+} from "@/scrapers/types";
 import { cleanText, generateSlug } from "@/scrapers/utils";
 
 function mapDonghuaStatus(rawStatus?: string | null): DonghuaStatus {
@@ -123,7 +128,7 @@ export async function syncDonghuaDetailToDb(detail: ScrapedDonghuaDetail) {
     },
   });
 
-  // Sinkronisasi relasi Genre (many-to-many)
+  // 1. Sinkronisasi relasi Genre (many-to-many)
   const uniqueGenres = Array.from(
     new Set(
       (detail.genres || [])
@@ -157,7 +162,7 @@ export async function syncDonghuaDetailToDb(detail: ScrapedDonghuaDetail) {
     });
   }
 
-  // Sinkronisasi daftar Episode
+  // 2. Sinkronisasi daftar Episode
   for (const ep of detail.episodes || []) {
     if (!ep.url || Number.isNaN(ep.episodeNumber)) continue;
 
@@ -187,4 +192,77 @@ export async function syncDonghuaDetailToDb(detail: ScrapedDonghuaDetail) {
   }
 
   return donghua;
+}
+
+export async function syncEpisodeStreamsToDb(
+  episodeId: string,
+  scrapedStream: ScrapedEpisodeStream
+) {
+  const validStreams = (scrapedStream.streams || []).filter((s) => Boolean(s.url));
+  const flattenedDownloads = (scrapedStream.downloads || []).flatMap((group) =>
+    (group.links || [])
+      .filter((link) => Boolean(link.url))
+      .map((link) => ({
+        episodeId,
+        quality: group.quality || "Default",
+        host: link.host || "Server",
+        url: link.url,
+      }))
+  );
+
+  await prisma.$transaction(async (tx) => {
+    await tx.streamingSource.deleteMany({
+      where: { episodeId },
+    });
+
+    if (validStreams.length > 0) {
+      await tx.streamingSource.createMany({
+        data: validStreams.map((stream, index) => ({
+          episodeId,
+          label: stream.label || `Server ${index + 1}`,
+          streamUrl: stream.url,
+          isHls: Boolean(stream.isHls),
+          priority: index,
+        })),
+      });
+    }
+
+    await tx.downloadLink.deleteMany({
+      where: { episodeId },
+    });
+
+    if (flattenedDownloads.length > 0) {
+      await tx.downloadLink.createMany({
+        data: flattenedDownloads,
+      });
+    }
+  });
+
+  return {
+    streamsCount: validStreams.length,
+    downloadsCount: flattenedDownloads.length,
+  };
+}
+
+export async function syncEpisodeById(episodeId: string) {
+  const episode = await prisma.episode.findUnique({
+    where: { id: episodeId },
+  });
+
+  if (!episode) {
+    throw new Error("Episode tidak ditemukan di database");
+  }
+
+  if (!episode.sourceUrl) {
+    throw new Error("Episode ini tidak memiliki sourceUrl untuk di-scrape");
+  }
+
+  const scrapedStream = await scraperManager.getEpisode(episode.sourceUrl);
+  const counts = await syncEpisodeStreamsToDb(episode.id, scrapedStream);
+
+  return {
+    episodeId: episode.id,
+    episodeNumber: episode.episodeNumber,
+    ...counts,
+  };
 }
