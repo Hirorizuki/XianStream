@@ -3,16 +3,16 @@ import Link from "next/link";
 import { Play } from "lucide-react";
 import { ScrapedCatalogItem } from "@/scrapers/types";
 
-interface DonghuaCardProps {
-  item: ScrapedCatalogItem;
-  rank?: number;
-}
-
-type ExtendedCatalogItem = ScrapedCatalogItem & {
+export type DonghuaCardItem = ScrapedCatalogItem & {
   episodeNumber?: string | number | null;
   latestEpisode?: string | number | null;
   status?: string | null;
 };
+
+interface DonghuaCardProps {
+  item: DonghuaCardItem;
+  rank?: number;
+}
 
 const FALLBACK_POSTER =
   "data:image/svg+xml;utf8," +
@@ -20,7 +20,7 @@ const FALLBACK_POSTER =
     `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400" viewBox="0 0 300 400"><rect width="300" height="400" fill="#18181b"/><text x="50%" y="50%" dominant-baseline="middle" text-anchor="middle" fill="#52525b" font-family="sans-serif" font-size="14">No Poster</text></svg>`
   );
 
-function parseCardMeta(item: ExtendedCatalogItem) {
+function parseCardMeta(item: DonghuaCardItem) {
   const rawBadge = (item.epBadge || "").trim();
   const rawType = (item.type || "").trim();
   const isStatusText = /^(ongoing|completed|upcoming|hiatus|tamat)$/i.test(rawBadge);
@@ -80,9 +80,7 @@ export function DonghuaCard({ item, rank }: DonghuaCardProps) {
     ? `/api/image-proxy?url=${encodeURIComponent(item.cover)}`
     : FALLBACK_POSTER;
 
-  const { isMovie, typeLabel, episodeBadge, statusLabel } = parseCardMeta(
-    item as ExtendedCatalogItem
-  );
+  const { isMovie, typeLabel, episodeBadge, statusLabel } = parseCardMeta(item);
 
   return (
     <Link
