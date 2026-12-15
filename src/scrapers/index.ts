@@ -1,71 +1,39 @@
-import { animexinProvider } from "./providers/animexin.provider";
-import { donghiveProvider } from "./providers/donghive.provider";
 import {
+  CatalogMode,
   DonghuaScraperProvider,
   ScrapedCatalogItem,
   ScrapedDonghuaDetail,
   ScrapedEpisodeStream,
   ScrapedScheduleGroup,
 } from "./types";
+import { animexinProvider } from "./providers/animexin.provider";
 
-// Cukup ubah urutan atau tambah/hapus provider di sini jika sumber scrape berubah
-const PROVIDERS: DonghuaScraperProvider[] = [
-  animexinProvider,
-  donghiveProvider,
-];
-
-function resolveProviderByUrl(url: string): DonghuaScraperProvider {
-  return PROVIDERS.find((p) => p.isMatchUrl(url)) || PROVIDERS[0];
-}
+const providers: DonghuaScraperProvider[] = [animexinProvider];
 
 export const scraperManager = {
-  getActiveProviders(): string[] {
-    return PROVIDERS.map((p) => p.name);
+  getProviderByUrl(url: string): DonghuaScraperProvider {
+    return providers.find((p) => p.isMatchUrl(url)) || animexinProvider;
   },
 
-  async getCatalog(mode: "ongoing" | "popular", page = 1): Promise<ScrapedCatalogItem[]> {
-    for (const provider of PROVIDERS) {
-      try {
-        const items = await provider.getCatalog(mode, page);
-        if (items.length > 0) return items;
-      } catch (err) {
-        console.warn(`[ScraperManager] ${provider.name} gagal memuat katalog (${mode}):`, err);
-      }
-    }
-    return [];
+  async getCatalog(mode: CatalogMode, page = 1): Promise<ScrapedCatalogItem[]> {
+    return animexinProvider.getCatalog(mode, page);
   },
 
   async search(query: string): Promise<ScrapedCatalogItem[]> {
-    for (const provider of PROVIDERS) {
-      try {
-        const items = await provider.search(query);
-        if (items.length > 0) return items;
-      } catch (err) {
-        console.warn(`[ScraperManager] ${provider.name} gagal mencari "${query}":`, err);
-      }
-    }
-    return [];
+    return animexinProvider.search(query);
   },
 
   async getSchedule(): Promise<ScrapedScheduleGroup[]> {
-    for (const provider of PROVIDERS) {
-      try {
-        const schedule = await provider.getSchedule();
-        if (schedule.length > 0) return schedule;
-      } catch (err) {
-        console.warn(`[ScraperManager] ${provider.name} gagal memuat jadwal:`, err);
-      }
-    }
-    return [];
+    return animexinProvider.getSchedule();
   },
 
   async getDetail(url: string): Promise<ScrapedDonghuaDetail> {
-    const provider = resolveProviderByUrl(url);
+    const provider = this.getProviderByUrl(url);
     return provider.getDetail(url);
   },
 
   async getEpisode(url: string): Promise<ScrapedEpisodeStream> {
-    const provider = resolveProviderByUrl(url);
+    const provider = this.getProviderByUrl(url);
     return provider.getEpisode(url);
   },
 };
