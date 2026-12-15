@@ -14,6 +14,12 @@ type ExtendedCatalogItem = ScrapedCatalogItem & {
   status?: string | null;
 };
 
+const FALLBACK_POSTER =
+  "data:image/svg+xml;utf8," +
+  encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400" viewBox="0 0 300 400"><rect width="300" height="400" fill="#18181b"/><text x="50%" y="50%" dominant-baseline="middle" text-anchor="middle" fill="#52525b" font-family="sans-serif" font-size="14">No Poster</text></svg>`
+  );
+
 function parseCardMeta(item: ExtendedCatalogItem) {
   const rawBadge = (item.epBadge || "").trim();
   const rawType = (item.type || "").trim();
@@ -72,7 +78,7 @@ function parseCardMeta(item: ExtendedCatalogItem) {
 export function DonghuaCard({ item, rank }: DonghuaCardProps) {
   const safeCover = item.cover
     ? `/api/image-proxy?url=${encodeURIComponent(item.cover)}`
-    : "/images/placeholder-poster.webp";
+    : FALLBACK_POSTER;
 
   const { isMovie, typeLabel, episodeBadge, statusLabel } = parseCardMeta(
     item as ExtendedCatalogItem
