@@ -31,24 +31,35 @@ export function UserAvatar({
     .slice(0, 2)
     .toUpperCase();
 
+  const ringThickness = border?.id === "heavenly-sovereign" ? 3 : 2.5;
+
   return (
     <div
-      className={`relative inline-flex items-center justify-center aspect-square rounded-full shrink-0 select-none ${
-        SIZE_MAP[size]
-      } ${border ? border.glowClass : ""}`}
+      style={
+        border
+          ? {
+              padding: `${ringThickness}px`,
+              ...border.glowStyle,
+            }
+          : undefined
+      }
+      className={`relative inline-flex items-center justify-center aspect-square rounded-full shrink-0 select-none ${SIZE_MAP[size]}`}
     >
-      {/* Lapisan Border Kultivasi */}
+      {/* Lapisan Cincin Gradien Border (berputar khusus untuk Supreme Heavenly Sovereign) */}
       {border && (
         <span
           aria-hidden="true"
-          className={`absolute inset-0 rounded-full ${border.ringClass}`}
+          style={border.ringStyle}
+          className={`absolute inset-0 rounded-full ${
+            border.isSpinning ? "animate-spin" : ""
+          }`}
         />
       )}
 
       {/* Lingkaran Dalam & Foto Profil Bulat Sempurna 1:1 */}
       <div
-        className={`relative w-full h-full aspect-square rounded-full overflow-hidden bg-[#18181B] flex items-center justify-center ${
-          border ? "m-[2.5px] border-2 border-[#09090B]" : "border border-white/10"
+        className={`relative z-10 w-full h-full aspect-square rounded-full overflow-hidden bg-[#18181B] flex items-center justify-center ${
+          border ? "border-2 border-[#09090B]" : "border border-white/10"
         }`}
       >
         {src ? (
