@@ -56,6 +56,80 @@ export default async function HomePage() {
     );
   }
 
+  // Sinkronkan episode baru untuk 6 rilisan teratas agar notifikasi lonceng langsung update
+  // Dibatasi maksimal 4 detik agar loading HomePage tetap cepat & bebas timeout Vercel
+  if (ongoingList.length > 0) {
+    const syncTopEpisodes = async () => {
+      const topOngoing = ongoingList.slice(0, 6);
+      await Promise.allSettled(
+        topOngoing.map(async (item) => {
+          const isMovie =
+            /^movie$/i.test(item.type || "") ||
+            /^movie$/i.test(item.epBadge || "") ||
+            /\bmovie\b/i.test(item.title);
+
+          const dbDonghua = await prisma.donghua.findUnique({
+            where: { slug: item.slug },
+            include: {
+              episodes: { orderBy: { episodeNumber: "desc" }, take: 1 },
+            },
+          });
+          if (!dbDonghua) return;
+
+          const latestNumInDb = dbDonghua.episodes[0]?.episodeNumber ?? 0;
+          const badgeMatch = (item.epBadge || "").match(/(\d+(?:\.\d+)?)/);
+          const scrapedLatestNum = isMovie
+            ? 1
+            : badgeMatch
+            ? parseFloat(badgeMatch[1])
+            : 0;
+
+          // Ambil detail hanya jika ada episode lebih baru atau DB belum punya episode sama sekali
+          if (scrapedLatestNum > latestNumInDb || latestNumInDb === 0) {
+            const detail = await scraperManager
+              .getDetail(dbDonghua.sourceUrl || item.url)
+              .catch(() => null);
+
+            if (!detail || detail.episodes.length === 0) return;
+
+            const normalizedEpisodes =
+              detail.episodes.length === 1 &&
+              (isMovie || detail.episodes[0].episodeNumber > 500)
+                ? [
+                    {
+                      ...detail.episodes[0],
+                      num: "1",
+                      episodeNumber: 1,
+                      slug: "episode-1",
+                      title: `${detail.title || dbDonghua.title} (Movie)`,
+                    },
+                  ]
+                : detail.episodes;
+
+            await prisma.episode
+              .createMany({
+                data: normalizedEpisodes.map((ep) => ({
+                  donghuaId: dbDonghua.id,
+                  episodeNumber: ep.episodeNumber,
+                  slug: ep.slug,
+                  title: ep.title,
+                  sourceUrl: ep.url,
+                  releaseDateText: ep.date || null,
+                })),
+                skipDuplicates: true,
+              })
+              .catch(() => null);
+          }
+        })
+      );
+    };
+
+    await Promise.race([
+      syncTopEpisodes(),
+      new Promise((resolve) => setTimeout(resolve, 4000)),
+    ]).catch(() => null);
+  }
+
   const heroItems = popularList.length > 0 ? popularList : ongoingList;
 
   return (
