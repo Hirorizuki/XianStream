@@ -8,18 +8,31 @@ interface DonghuaCardProps {
   rank?: number;
 }
 
-function formatEpisodeLabel(epBadge?: string | null): string {
-  if (!epBadge) return "Donghua";
-  const clean = epBadge.trim();
-  // Jika sudah diawali kata "Ep" atau "Episode", rapikan jadi "Episode X"
-  if (/^ep(isode)?\b/i.test(clean)) {
-    return clean.replace(/^ep(isode)?\.?\s*/i, "Episode ");
+function parseCardMeta(item: ScrapedCatalogItem) {
+  const rawBadge = (item.epBadge || "").trim();
+  const isStatusText = /^(ongoing|completed|upcoming|hiatus|tamat)$/i.test(rawBadge);
+
+  // 1. Teks untuk Badge Ungu (khusus Episode)
+  let episodeBadge: string | null = null;
+  if (rawBadge && !isStatusText) {
+    if (/^ep(isode)?\b/i.test(rawBadge)) {
+      episodeBadge = rawBadge.replace(/^ep(isode)?\.?\s*/i, "Episode ");
+    } else if (/^\d+/.test(rawBadge)) {
+      episodeBadge = `Episode ${rawBadge}`;
+    } else {
+      episodeBadge = rawBadge;
+    }
   }
-  // Jika hanya berupa angka (misal "12" atau "12-13"), tambahkan "Episode "
-  if (/^\d+/.test(clean)) {
-    return `Episode ${clean}`;
-  }
-  return clean;
+
+  // 2. Teks untuk Bawah Judul (khusus Status seperti Ongoing / Completed)
+  const rawStatus =
+    (item as ScrapedCatalogItem & { status?: string }).status?.trim() ||
+    (isStatusText ? rawBadge : "");
+  const statusLabel = rawStatus
+    ? rawStatus.charAt(0).toUpperCase() + rawStatus.slice(1).toLowerCase()
+    : "Ongoing";
+
+  return { episodeBadge, statusLabel };
 }
 
 export function DonghuaCard({ item, rank }: DonghuaCardProps) {
@@ -27,7 +40,7 @@ export function DonghuaCard({ item, rank }: DonghuaCardProps) {
     ? `/api/image-proxy?url=${encodeURIComponent(item.cover)}`
     : "/images/placeholder-poster.webp";
 
-  const episodeText = formatEpisodeLabel(item.epBadge);
+  const { episodeBadge, statusLabel } = parseCardMeta(item);
 
   return (
     <Link
@@ -61,10 +74,10 @@ export function DonghuaCard({ item, rank }: DonghuaCardProps) {
           </span>
         )}
 
-        {/* Episode Badge */}
-        {item.epBadge && (
+        {/* Episode Badge Ungu (Hanya muncul jika ada nomor/info episode) */}
+        {episodeBadge && (
           <span className="absolute bottom-2.5 left-2.5 rounded-md bg-violet-600/90 px-2 py-0.5 text-[11px] font-bold text-white shadow">
-            {item.epBadge}
+            {episodeBadge}
           </span>
         )}
 
@@ -82,7 +95,7 @@ export function DonghuaCard({ item, rank }: DonghuaCardProps) {
           {item.title}
         </h3>
         <span className="mt-1.5 text-[10px] font-medium text-zinc-500">
-          Sub Indo • {episodeText}
+          Sub Indo • {statusLabel}
         </span>
       </div>
     </Link>
