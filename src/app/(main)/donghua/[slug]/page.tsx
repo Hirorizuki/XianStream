@@ -13,6 +13,12 @@ interface DonghuaDetailPageProps {
   params: Promise<{ slug: string }>;
 }
 
+const FALLBACK_POSTER =
+  "data:image/svg+xml;utf8," +
+  encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400" viewBox="0 0 300 400"><rect width="300" height="400" fill="#18181b"/><text x="50%" y="50%" dominant-baseline="middle" text-anchor="middle" fill="#52525b" font-family="sans-serif" font-size="14">No Poster</text></svg>`
+  );
+
 function normalizeSeriesSourceUrl(url: string): string {
   if (/\/anime\//i.test(url)) return url;
   try {
@@ -35,7 +41,7 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
   const { slug } = await params;
 
   // 1. Cari record di Neon PostgreSQL
-  let donghua = await prisma.donghua.findUnique({
+  let foundDonghua = await prisma.donghua.findUnique({
     where: { slug },
     include: {
       episodes: { orderBy: { episodeNumber: "desc" } },
@@ -44,7 +50,7 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
   });
 
   // 2. Jika belum ada di DB, cari lewat scraper berdasarkan kata kunci slug
-  if (!donghua) {
+  if (!foundDonghua) {
     let matched = null;
     try {
       const searchHits = await scraperManager.search(slug.replace(/-/g, " "));
@@ -60,7 +66,7 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
       /^movie$/i.test(matched.epBadge || "") ||
       /\bmovie\b/i.test(matched.title);
 
-    donghua = await prisma.donghua.upsert({
+    foundDonghua = await prisma.donghua.upsert({
       where: { slug },
       update: {
         sourceUrl: matched.url,
@@ -81,6 +87,9 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
       },
     });
   }
+
+  // Binding non-null eksplisit agar narrowing TypeScript tetap terjaga di seluruh closure
+  let donghua = foundDonghua;
 
   // 3. Sinkronkan detail & daftar episode terbaru jika memiliki sourceUrl
   const fixedSourceUrl = donghua.sourceUrl
@@ -112,6 +121,7 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
   if (shouldRefresh && fixedSourceUrl) {
     try {
       const refreshTask = async () => {
+        const snapshot = donghua;
         let activeSourceUrl = fixedSourceUrl;
         let detail = null;
 
@@ -122,12 +132,12 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
         }
 
         if (!detail || detail.episodes.length === 0) {
-          const cleanKeyword = donghua!.title
+          const cleanKeyword = snapshot.title
             .replace(/\b(Indonesia|English|Sub|Subtitle).*$/i, "")
             .trim();
           const fallbackHits = await scraperManager.search(cleanKeyword).catch(() => []);
           const found =
-            fallbackHits.find((item) => item.slug === donghua!.slug) ||
+            fallbackHits.find((item) => item.slug === snapshot.slug) ||
             fallbackHits[0];
 
           if (found?.url && found.url !== activeSourceUrl) {
@@ -144,11 +154,11 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
 
         if (!detail) return;
 
-        const anilist = donghua!.anilistId
+        const anilist = snapshot.anilistId
           ? null
-          : await enrichWithAniList(detail.title || donghua!.title).catch(() => null);
+          : await enrichWithAniList(detail.title || snapshot.title).catch(() => null);
 
-        const movieTitle = `${detail.title || donghua!.title} (Movie)`;
+        const movieTitle = `${detail.title || snapshot.title} (Movie)`;
 
         const normalizedEpisodes =
           detail.episodes.length === 1 &&
@@ -169,7 +179,7 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
         if (hasCorruptData && normalizedEpisodes.length > 0) {
           await prisma.episode
             .deleteMany({
-              where: { donghuaId: donghua!.id },
+              where: { donghuaId: snapshot.id },
             })
             .catch(() => null);
         }
@@ -178,7 +188,7 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
           await prisma.episode
             .createMany({
               data: normalizedEpisodes.map((ep) => ({
-                donghuaId: donghua!.id,
+                donghuaId: snapshot.id,
                 episodeNumber: ep.episodeNumber,
                 slug: ep.slug,
                 title: ep.title,
@@ -195,7 +205,7 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
               .update({
                 where: {
                   donghuaId_slug: {
-                    donghuaId: donghua!.id,
+                    donghuaId: snapshot.id,
                     slug: newest.slug,
                   },
                 },
@@ -212,22 +222,22 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
         const resolvedType =
           isMovieRecord || /^movie$/i.test(detail.info?.["Type"] || "")
             ? "Movie"
-            : detail.info?.["Type"] || donghua!.type;
+            : detail.info?.["Type"] || snapshot.type;
 
         const updated = await prisma.donghua
           .update({
-            where: { id: donghua!.id },
+            where: { id: snapshot.id },
             data: {
               sourceUrl: activeSourceUrl,
-              title: detail.title || donghua!.title,
-              altTitle: detail.altTitle || donghua!.altTitle,
-              synopsis: detail.synopsis || donghua!.synopsis,
-              posterUrl: detail.cover || anilist?.coverUrl || donghua!.posterUrl,
-              bannerUrl: anilist?.bannerUrl || donghua!.bannerUrl,
-              anilistId: anilist?.anilistId || donghua!.anilistId,
-              studio: anilist?.studio || detail.info["Studio"] || donghua!.studio,
-              releaseYear: anilist?.releaseYear || donghua!.releaseYear,
-              rating: detail.rating || anilist?.rating || donghua!.rating,
+              title: detail.title || snapshot.title,
+              altTitle: detail.altTitle || snapshot.altTitle,
+              synopsis: detail.synopsis || snapshot.synopsis,
+              posterUrl: detail.cover || anilist?.coverUrl || snapshot.posterUrl,
+              bannerUrl: anilist?.bannerUrl || snapshot.bannerUrl,
+              anilistId: anilist?.anilistId || snapshot.anilistId,
+              studio: anilist?.studio || detail.info["Studio"] || snapshot.studio,
+              releaseYear: anilist?.releaseYear || snapshot.releaseYear,
+              rating: detail.rating || anilist?.rating || snapshot.rating,
               type: resolvedType,
               lastScrapedAt: new Date(),
             },
@@ -254,7 +264,7 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
 
   const safePoster = donghua.posterUrl
     ? `/api/image-proxy?url=${encodeURIComponent(donghua.posterUrl)}`
-    : "/images/placeholder-poster.webp";
+    : FALLBACK_POSTER;
 
   const safeBanner = donghua.bannerUrl || safePoster;
 
