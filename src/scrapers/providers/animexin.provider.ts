@@ -303,7 +303,6 @@ export const animexinProvider: DonghuaScraperProvider = {
       });
     });
 
-    // Jika halaman adalah Movie/Single Post dengan player langsung tanpa .eplister
     if (episodes.length === 0 && $("#embed_holder iframe, .player-embed iframe").length > 0) {
       episodes.push({
         num: "1",
@@ -385,6 +384,9 @@ export const animexinProvider: DonghuaScraperProvider = {
     const downloads: ScrapedDownloadGroup[] = [];
     $(".mctnx .soraddlx, .dlbox ul li").each((_, box) => {
       const groupHeading = cleanText($(box).find(".sorattlx, strong, h3").first().text());
+      // Sembunyikan grup khusus Membership VIP pihak ketiga
+      if (/membership\s*vip/i.test(groupHeading)) return;
+
       const items = $(box).find(".soraurlx");
 
       if (items.length) {
@@ -396,7 +398,9 @@ export const animexinProvider: DonghuaScraperProvider = {
             .each((___, a) => {
               const href = normalizeUrl($(a).attr("href"), origin);
               const host = cleanText($(a).text());
-              if (href && host) links.push({ host, url: href });
+              if (href && host && !/hai\s*bodong|membership\s*vip/i.test(host)) {
+                links.push({ host, url: href });
+              }
             });
           if (links.length) {
             downloads.push({
