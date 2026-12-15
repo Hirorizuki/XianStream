@@ -79,11 +79,11 @@ export function EpisodeList({ donghuaSlug, episodes }: EpisodeListProps) {
       {/* Grid / List Episode */}
       {filtered.length > 0 ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-[520px] overflow-y-auto pr-1">
-          {filtered.map((ep) => {
+          {filtered.map((ep, index) => {
             const isWatched = watchedSlugs.includes(ep.slug);
             return (
               <Link
-                key={ep.slug}
+                key={`${ep.slug}-${ep.episodeNumber}-${index}`}
                 href={`/watch/${donghuaSlug}/${ep.slug}`}
                 className={`group flex items-center justify-between rounded-xl border p-3 transition ${
                   isWatched
