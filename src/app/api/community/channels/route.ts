@@ -2,11 +2,50 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 
+const DEFAULT_CHANNELS = [
+  {
+    slug: "komunitas",
+    name: "komunitas",
+    description: "Aula diskusi umum para kultivator XianStream.",
+    order: 1,
+    isLocked: false,
+    adminOnly: false,
+  },
+  {
+    slug: "pengumuman",
+    name: "pengumuman",
+    description: "Informasi resmi dan pembaruan terbaru dari Admin.",
+    order: 2,
+    isLocked: false,
+    adminOnly: true,
+  },
+  {
+    slug: "rekomendasi",
+    name: "rekomendasi",
+    description: "Berbagi rekomendasi donghua kultivasi terbaik.",
+    order: 3,
+    isLocked: false,
+    adminOnly: false,
+  },
+];
+
 export async function GET() {
-  const [channels, lockSetting, imageSetting] = await Promise.all([
-    prisma.chatChannel.findMany({
+  let channels = await prisma.chatChannel.findMany({
+    orderBy: { order: "asc" },
+  });
+
+  // Auto-seed channel bawaan jika tabel ChatChannel di database masih kosong
+  if (channels.length === 0) {
+    await prisma.chatChannel.createMany({
+      data: DEFAULT_CHANNELS,
+      skipDuplicates: true,
+    });
+    channels = await prisma.chatChannel.findMany({
       orderBy: { order: "asc" },
-    }),
+    });
+  }
+
+  const [lockSetting, imageSetting] = await Promise.all([
     prisma.siteSetting.findUnique({ where: { key: "community_locked" } }),
     prisma.siteSetting.findUnique({ where: { key: "community_allow_images" } }),
   ]);
