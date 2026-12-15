@@ -283,9 +283,15 @@ export const animexinProvider: DonghuaScraperProvider = {
   },
 
   async getDetail(url: string): Promise<ScrapedDonghuaDetail> {
+    let origin = getBaseUrl();
+    try {
+      origin = new URL(url).origin;
+    } catch {
+      url = normalizeUrl(url, origin);
+    }
+
     let html = await fetchHtml(url, 300);
     let $ = cheerio.load(html);
-    const origin = new URL(url).origin;
 
     // Jika URL yang masuk adalah halaman episode (bukan /anime/...), cari link induk seri terlebih dahulu
     if (!/\/anime\//i.test(url)) {
@@ -479,9 +485,15 @@ export const animexinProvider: DonghuaScraperProvider = {
   },
 
   async getEpisode(url: string): Promise<ScrapedEpisodeStream> {
+    let origin = getBaseUrl();
+    try {
+      origin = new URL(url).origin;
+    } catch {
+      url = normalizeUrl(url, origin);
+    }
+
     const html = await fetchHtml(url, 600);
     const $ = cheerio.load(html);
-    const origin = new URL(url).origin;
     const title = cleanText($("h1.entry-title").text()) || "Episode Donghua";
 
     const streams: ScrapedStreamSource[] = [];
