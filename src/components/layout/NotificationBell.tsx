@@ -11,11 +11,13 @@ import {
   MessageSquare,
   Bookmark,
   Loader2,
+  X,
 } from "lucide-react";
 
 interface NotificationPayload {
   isLoggedIn: boolean;
   unreadCount: number;
+  latestActivityAt: string | null;
   announcements: {
     id: string;
     content: string;
@@ -41,6 +43,8 @@ interface NotificationPayload {
   }[];
 }
 
+const LAST_SEEN_KEY = "xianstream_notif_last_seen";
+
 function formatRelativeTime(isoDate: string): string {
   const diffSec = Math.floor((Date.now() - new Date(isoDate).getTime()) / 1000);
   if (diffSec < 60) return "Baru saja";
@@ -52,16 +56,28 @@ function formatRelativeTime(isoDate: string): string {
 export function NotificationBell() {
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [hasNewGlobal, setHasNewGlobal] = useState(false);
   const [data, setData] = useState<NotificationPayload | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
-  const loadNotifications = async () => {
+  const loadNotifications = async (markSeen = false) => {
     setLoading(true);
     try {
       const res = await fetch("/api/notifications", { cache: "no-store" });
       if (res.ok) {
         const json: NotificationPayload = await res.json();
         setData(json);
+
+        if (json.latestActivityAt) {
+          const latestTime = new Date(json.latestActivityAt).getTime();
+          if (markSeen) {
+            localStorage.setItem(LAST_SEEN_KEY, String(latestTime));
+            setHasNewGlobal(false);
+          } else {
+            const lastSeen = Number(localStorage.getItem(LAST_SEEN_KEY) || "0");
+            setHasNewGlobal(latestTime > lastSeen);
+          }
+        }
       }
     } finally {
       setLoading(false);
@@ -69,7 +85,7 @@ export function NotificationBell() {
   };
 
   useEffect(() => {
-    loadNotifications();
+    loadNotifications(false);
   }, []);
 
   useEffect(() => {
@@ -86,12 +102,13 @@ export function NotificationBell() {
     const nextState = !open;
     setOpen(nextState);
     if (nextState) {
-      loadNotifications();
+      loadNotifications(true);
     }
   };
 
   const handleMarkAllRead = async () => {
     await fetch("/api/notifications", { method: "PATCH" });
+    setHasNewGlobal(false);
     setData((prev) =>
       prev
         ? {
@@ -107,6 +124,7 @@ export function NotificationBell() {
   };
 
   const unreadCount = data?.unreadCount || 0;
+  const showRedDot = unreadCount > 0 || hasNewGlobal;
 
   return (
     <div ref={containerRef} className="relative">
@@ -117,8 +135,11 @@ export function NotificationBell() {
         className="relative rounded-full p-2 text-zinc-400 transition hover:bg-white/5 hover:text-white"
       >
         <Bell className="h-5 w-5" />
-        {unreadCount > 0 && (
-          <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-rose-500 ring-2 ring-[#09090B]" />
+        {showRedDot && (
+          <span className="absolute right-1.5 top-1.5 flex h-2.5 w-2.5">
+            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-rose-400 opacity-75" />
+            <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-rose-500 ring-2 ring-[#09090B]" />
+          </span>
         )}
       </button>
 
@@ -129,21 +150,32 @@ export function NotificationBell() {
             <div className="flex items-center gap-2">
               <span className="text-sm font-extrabold text-white">Notifikasi</span>
               {unreadCount > 0 && (
-                <span className="rounded-full bg-violet-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                <span className="rounded-full bg-rose-500 px-2 py-0.5 text-[10px] font-bold text-white">
                   {unreadCount} Baru
                 </span>
               )}
             </div>
 
-            {data?.isLoggedIn && unreadCount > 0 && (
+            <div className="flex items-center gap-3">
+              {data?.isLoggedIn && unreadCount > 0 && (
+                <button
+                  type="button"
+                  onClick={handleMarkAllRead}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-violet-400 hover:text-violet-300"
+                >
+                  <CheckCheck className="h-3.5 w-3.5" /> Tandai dibaca
+                </button>
+              )}
+
               <button
                 type="button"
-                onClick={handleMarkAllRead}
-                className="inline-flex items-center gap-1 text-[11px] font-semibold text-violet-400 hover:text-violet-300"
+                onClick={() => setOpen(false)}
+                aria-label="Tutup notifikasi"
+                className="rounded-lg p-1 text-zinc-400 hover:bg-white/10 hover:text-white"
               >
-                <CheckCheck className="h-3.5 w-3.5" /> Tandai dibaca
+                <X className="h-4 w-4" />
               </button>
-            )}
+            </div>
           </div>
 
           {/* Body Scrollable */}
