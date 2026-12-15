@@ -8,10 +8,26 @@ interface DonghuaCardProps {
   rank?: number;
 }
 
+function formatEpisodeLabel(epBadge?: string | null): string {
+  if (!epBadge) return "Donghua";
+  const clean = epBadge.trim();
+  // Jika sudah diawali kata "Ep" atau "Episode", rapikan jadi "Episode X"
+  if (/^ep(isode)?\b/i.test(clean)) {
+    return clean.replace(/^ep(isode)?\.?\s*/i, "Episode ");
+  }
+  // Jika hanya berupa angka (misal "12" atau "12-13"), tambahkan "Episode "
+  if (/^\d+/.test(clean)) {
+    return `Episode ${clean}`;
+  }
+  return clean;
+}
+
 export function DonghuaCard({ item, rank }: DonghuaCardProps) {
   const safeCover = item.cover
     ? `/api/image-proxy?url=${encodeURIComponent(item.cover)}`
     : "/images/placeholder-poster.webp";
+
+  const episodeText = formatEpisodeLabel(item.epBadge);
 
   return (
     <Link
@@ -66,7 +82,7 @@ export function DonghuaCard({ item, rank }: DonghuaCardProps) {
           {item.title}
         </h3>
         <span className="mt-1.5 text-[10px] font-medium text-zinc-500">
-          Sub Indo • {item.source}
+          Sub Indo • {episodeText}
         </span>
       </div>
     </Link>
