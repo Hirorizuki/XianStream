@@ -113,9 +113,10 @@ export async function GET() {
       );
     }
 
-    // 3. Seksi Bawah: Rilis Episode Terbaru (Global Update)
+    // 3. Seksi Bawah: Rilis Episode Terbaru (1 episode tertinggi per judul donghua agar tidak numpuk)
     const latestEpisodes = await prisma.episode.findMany({
-      orderBy: { createdAt: "desc" },
+      distinct: ["donghuaId"],
+      orderBy: [{ createdAt: "desc" }, { episodeNumber: "desc" }],
       take: 6,
       select: {
         id: true,
@@ -133,10 +134,15 @@ export async function GET() {
     });
 
     const unreadCount = accountNotifications.filter((n) => !n.isRead).length;
+    const latestActivityAt =
+      latestEpisodes[0]?.createdAt.toISOString() ||
+      pinnedAnnouncements[0]?.createdAt.toISOString() ||
+      null;
 
     return NextResponse.json({
       isLoggedIn: Boolean(userId),
       unreadCount,
+      latestActivityAt,
       announcements: pinnedAnnouncements.map((a) => ({
         id: a.id,
         content: a.content || "Pengumuman baru di komunitas",
@@ -159,6 +165,7 @@ export async function GET() {
       {
         isLoggedIn: false,
         unreadCount: 0,
+        latestActivityAt: null,
         announcements: [],
         accountNotifications: [],
         latestReleases: [],
