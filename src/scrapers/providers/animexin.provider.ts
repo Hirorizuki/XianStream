@@ -1,5 +1,6 @@
 import * as cheerio from "cheerio";
 import {
+  CatalogMode,
   DonghuaScraperProvider,
   ScrapedCatalogItem,
   ScrapedDonghuaDetail,
@@ -34,7 +35,6 @@ function splitTitleAndEpisode(
   const movieFlag = isMovieContent(rawTitle, href, type);
 
   // 1. Cek pola "Judul Donghua Episode 46 [254]" atau "Judul Donghua Ep 204"
-  // Hanya ambil angka episode utama di depan (abaikan angka kumulatif dalam [254])
   const epMatch = title.match(/\bEp(?:isode)?\.?\s+(\d+(?:\.\d+)?)/i);
   if (epMatch) {
     if (!epBadge || /^(ongoing|completed)$/i.test(epBadge)) {
@@ -111,13 +111,21 @@ export const animexinProvider: DonghuaScraperProvider = {
     return /animexin\./i.test(url);
   },
 
-  async getCatalog(mode: "ongoing" | "popular", page = 1): Promise<ScrapedCatalogItem[]> {
+  async getCatalog(mode: CatalogMode, page = 1): Promise<ScrapedCatalogItem[]> {
     const base = getBaseUrl();
     const path =
       mode === "popular"
         ? page > 1
           ? `/anime/page/${page}/?order=popular`
           : `/anime/?order=popular`
+        : mode === "movie"
+        ? page > 1
+          ? `/anime/page/${page}/?type=movie`
+          : `/anime/?type=movie`
+        : mode === "completed"
+        ? page > 1
+          ? `/anime/page/${page}/?status=completed`
+          : `/anime/?status=completed`
         : page > 1
         ? `/page/${page}/`
         : `/`;
@@ -145,10 +153,24 @@ export const animexinProvider: DonghuaScraperProvider = {
         $(el).find("img").attr("src") || $(el).find("img").attr("data-src"),
         base
       );
-      const type = cleanText($(el).find(".typez").text()) || "ONA";
+      const rawType =
+        cleanText($(el).find(".typez").text()) ||
+        (mode === "movie" ? "Movie" : "ONA");
       const rawEpBadge = cleanText($(el).find(".epx").text());
 
-      const { title, epBadge } = splitTitleAndEpisode(rawTitle, rawEpBadge, href, type);
+      const { title, epBadge } = splitTitleAndEpisode(rawTitle, rawEpBadge, href, rawType);
+      const isMovie =
+        mode === "movie" ||
+        isMovieContent(rawTitle, href, rawType) ||
+        /^movie$/i.test(epBadge);
+
+      const finalType = isMovie ? "Movie" : rawType;
+      const finalBadge = isMovie
+        ? "Movie"
+        : mode === "completed" && !epBadge
+        ? "Completed"
+        : epBadge;
+
       const seriesUrl = toSeriesUrl(href, base);
 
       if (title) {
@@ -157,8 +179,8 @@ export const animexinProvider: DonghuaScraperProvider = {
           slug: generateSlug(title),
           url: seriesUrl,
           cover,
-          type,
-          epBadge,
+          type: finalType,
+          epBadge: finalBadge,
           source: "AnimeXin",
         });
       }
@@ -188,10 +210,14 @@ export const animexinProvider: DonghuaScraperProvider = {
         $(el).find("img").attr("src") || $(el).find("img").attr("data-src"),
         base
       );
-      const type = cleanText($(el).find(".typez").text()) || "ONA";
+      const rawType = cleanText($(el).find(".typez").text()) || "ONA";
       const rawEpBadge = cleanText($(el).find(".epx").text());
 
-      const { title, epBadge } = splitTitleAndEpisode(rawTitle, rawEpBadge, href, type);
+      const { title, epBadge } = splitTitleAndEpisode(rawTitle, rawEpBadge, href, rawType);
+      const isMovie = isMovieContent(rawTitle, href, rawType) || /^movie$/i.test(epBadge);
+
+      const finalType = isMovie ? "Movie" : rawType;
+      const finalBadge = isMovie ? "Movie" : epBadge;
       const seriesUrl = toSeriesUrl(href, base);
 
       if (title) {
@@ -200,8 +226,8 @@ export const animexinProvider: DonghuaScraperProvider = {
           slug: generateSlug(title),
           url: seriesUrl,
           cover,
-          type,
-          epBadge,
+          type: finalType,
+          epBadge: finalBadge,
           source: "AnimeXin",
         });
       }
@@ -338,11 +364,8 @@ export const animexinProvider: DonghuaScraperProvider = {
             doc(el).text()
         );
 
-        // Prioritas 1: Kata "Episode X" atau "Ep X" pada judul episode
         const titleEpMatch = epTitle.match(/\bEp(?:isode)?\.?\s+(\d+(?:\.\d+)?)/i);
-        // Prioritas 2: "-episode-X-" pada URL
         const urlEpMatch = epUrl.match(/-ep(?:isode)?-(\d+(?:-\d+)?)/i);
-        // Prioritas 3: Kolom nomor .epl-num (abaikan angka tahun 2020-2039)
         const fallbackNumMatch = rawNum.match(/\d+(?:\.\d+)?/);
         const validFallback =
           fallbackNumMatch && !/^20[2-3]\d$/.test(fallbackNumMatch[0])
@@ -417,7 +440,7 @@ export const animexinProvider: DonghuaScraperProvider = {
       }
     }
 
-    // Jika ini adalah Movie/Single Video yang hanya punya 1 item tapi angkanya terbaca ratusan/tahun (misal 2026),
+    // Jika ini adalah Movie/Single Video yang hanya punya 1 item tapi angkanya terbaca ratusan/tahun,
     // paksa menjadi Episode 1 agar rapi seperti Movie
     if (episodes.length === 1 && (movieFlag || episodes[0].episodeNumber > 500)) {
       episodes[0] = {
@@ -510,7 +533,6 @@ export const animexinProvider: DonghuaScraperProvider = {
     const downloads: ScrapedDownloadGroup[] = [];
     $(".mctnx .soraddlx, .dlbox ul li").each((_, box) => {
       const groupHeading = cleanText($(box).find(".sorattlx, strong, h3").first().text());
-      // Sembunyikan grup khusus Membership VIP pihak ketiga
       if (/membership\s*vip/i.test(groupHeading)) return;
 
       const items = $(box).find(".soraurlx");
