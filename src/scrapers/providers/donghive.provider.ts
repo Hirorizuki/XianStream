@@ -12,6 +12,7 @@ import {
   ScrapedStreamSource,
 } from "../types";
 import { cleanText, fetchHtml, generateSlug, normalizeUrl } from "../utils";
+import { cleanSynopsisText } from "@/lib/translate";
 
 type CheerioSelection = ReturnType<cheerio.CheerioAPI>;
 
@@ -24,6 +25,9 @@ const DAYS: Record<string, string> = {
   saturday: "Saturday",
   sunday: "Sunday",
 };
+
+const EXCLUDED_WIDGET_SELECTORS =
+  "#sidebar, .sidebar, #sidebar *, .sidebar *, .series-gen, .series-gen *, .hothome, .hothome *";
 
 function getBaseUrl(): string {
   return (process.env.DONGHIVE_BASE_URL || "https://donghive.vip").replace(/\/+$/, "");
@@ -187,7 +191,7 @@ function parseCardsFromContainer(
 
   container
     .find(".bsx, .bs, article, .bsu")
-    .not("#sidebar *, .sidebar *")
+    .not(EXCLUDED_WIDGET_SELECTORS)
     .each((_, element) => {
       const card = $(element);
       const anchor = card.is("a") ? card : card.find("a[href]").first();
@@ -234,17 +238,45 @@ function parseCards(
   origin: string,
   selector = ".postbody .listupd, .listupd",
   defaultType = "ONA",
-  pickPaginatedContainer = false
+  pickMainFeedContainer = false
 ): ScrapedCatalogItem[] {
-  const containers = $(selector).not("#sidebar, .sidebar, #sidebar *, .sidebar *");
-
-  if (pickPaginatedContainer && containers.length > 1) {
-    const paginatedBlock = containers
-      .filter((_, el) => $(el).siblings(".hpage, .pagination").length > 0)
+  if (pickMainFeedContainer) {
+    // 1. Prioritaskan blok .bixbox yang berjudul "Latest Release" (bukan "Recommendation" / "Popular Today")
+    const latestBox = $(".bixbox")
+      .not(EXCLUDED_WIDGET_SELECTORS)
+      .filter((_, el) => {
+        const heading = cleanText($(el).find(".releases h2, .releases h3, h2, h3").first().text());
+        return /latest\s*release|rilis\s*terbaru|baru\s*ditambahkan/i.test(heading);
+      })
       .first();
 
+    if (latestBox.length > 0) {
+      const latestList = latestBox.find(".listupd").not(EXCLUDED_WIDGET_SELECTORS).first();
+      if (latestList.length > 0) {
+        const parsed = parseCardsFromContainer($, latestList, origin, defaultType);
+        if (parsed.length > 0) return parsed;
+      }
+    }
+  }
+
+  const containers = $(selector).not(EXCLUDED_WIDGET_SELECTORS);
+
+  if (pickMainFeedContainer && containers.length > 1) {
+    // 2. Cari kontainer .listupd yang memiliki navigasi pagination (.hpage / .pagination) di dalam atau di sampingnya
+    const paginatedBlock = containers
+      .filter((_, el) => {
+        const node = $(el);
+        return (
+          node.find(".hpage, .pagination").length > 0 ||
+          node.siblings(".hpage, .pagination").length > 0 ||
+          node.parent().find(".hpage, .pagination").length > 0
+        );
+      })
+      .first();
+
+    // 3. Jika tidak ada pagination (misal halaman 1), ambil kontainer utama pertama setelah mengecualikan .hothome & .series-gen
     const targetContainer =
-      paginatedBlock.length > 0 ? paginatedBlock : containers.last();
+      paginatedBlock.length > 0 ? paginatedBlock : containers.first();
 
     return parseCardsFromContainer($, targetContainer, origin, defaultType);
   }
@@ -403,7 +435,7 @@ export async function getLatest(page = 1): Promise<{
   return {
     page: safePage,
     results: parseCards($, base, ".postbody .listupd, .listupd", "ONA", true),
-    hasNext: $("a.next, .hpage a.r").length > 0,
+    hasNext: $("a.next, .hpage a.r, a.vl").length > 0,
   };
 }
 
@@ -742,15 +774,16 @@ export const donghiveProvider: DonghuaScraperProvider = {
 
     const rating = parseFloat(ratingRaw) || 0;
 
-    const synopsis =
+    const rawSynopsisCandidate =
       getTextBySelectors($, [
+        ".bixbox.synp .entry-content",
+        ".synp .entry-content",
         ".entry-content .description",
         ".synopsis",
         ".anime-synopsis",
         ".infox .desc",
         ".info-content .desc",
         '.entry-content[itemprop="description"]',
-        ".synp .entry-content",
         '[itemprop="description"]',
       ]) ||
       getMetaContent($, [
@@ -758,6 +791,8 @@ export const donghiveProvider: DonghuaScraperProvider = {
         'meta[property="og:description"]',
       ]) ||
       getJsonValue(jsonLd, ["description"]);
+
+    const synopsis = cleanSynopsisText(rawSynopsisCandidate);
 
     const updated =
       getTextBySelectors($, [
@@ -882,7 +917,7 @@ export const donghiveProvider: DonghuaScraperProvider = {
       info,
       metadata,
       genres,
-      synopsis: synopsis.replace(/^English\s*/i, ""),
+      synopsis,
       updated,
       episodes,
     };
