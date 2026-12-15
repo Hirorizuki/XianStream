@@ -5,6 +5,7 @@ import { scraperManager } from "@/scrapers";
 import { ScrapedCatalogItem, ScrapedScheduleGroup } from "@/scrapers/types";
 import { prisma } from "@/lib/prisma";
 import { DonghuaCard, DonghuaCardItem } from "@/components/donghua/DonghuaCard";
+import { enrichCatalogWithEpisodes } from "@/lib/card-enrichment";
 
 export const revalidate = 600;
 
@@ -99,6 +100,42 @@ export default async function ExplorePage({ searchParams }: ExplorePageProps) {
     );
   }
 
+  // Sinkronkan badge ungu cover dengan Daftar Episode di DB / halaman seri
+  const enrichedItems: DonghuaCardItem[] =
+    tab !== "schedule" && items.length > 0
+      ? await enrichCatalogWithEpisodes(items, {
+          fetchMissing: tab !== "ongoing" && tab !== "movie",
+          maxFetch: 6,
+          defaultStatus:
+            tab === "completed" || tab === "movie" ? "Completed" : undefined,
+        })
+      : [];
+
+  // Sinkronkan juga jadwal rilis dengan Daftar Episode di DB
+  const enrichedScheduleGroups =
+    tab === "schedule" && scheduleGroups.length > 0
+      ? await Promise.all(
+          scheduleGroups.map(async (group) => {
+            const groupCards = await enrichCatalogWithEpisodes(
+              group.items.map((item) => ({
+                title: item.title,
+                slug: item.slug,
+                url: item.url,
+                cover: item.cover,
+                type: "ONA",
+                epBadge: DAY_LABELS_ID[group.day] || group.day,
+                source: "Donghive",
+              })),
+              { fetchMissing: false }
+            );
+            return {
+              day: group.day,
+              items: groupCards,
+            };
+          })
+        )
+      : [];
+
   return (
     <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 space-y-6">
       {/* Search Bar */}
@@ -180,29 +217,16 @@ export default async function ExplorePage({ searchParams }: ExplorePageProps) {
       {/* Konten Berdasarkan Tab */}
       {tab === "schedule" ? (
         <div className="space-y-8">
-          {scheduleGroups.length > 0 ? (
-            scheduleGroups.map((group: ScrapedScheduleGroup) => (
+          {enrichedScheduleGroups.length > 0 ? (
+            enrichedScheduleGroups.map((group) => (
               <div key={group.day} className="space-y-3">
                 <h2 className="text-base font-bold text-violet-300 border-l-4 border-violet-500 pl-3">
                   {DAY_LABELS_ID[group.day] || group.day} ({group.items.length})
                 </h2>
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3.5">
-                  {group.items.map(
-                    (item: ScrapedScheduleGroup["items"][number], idx: number) => (
-                      <DonghuaCard
-                        key={`${item.slug}-${idx}`}
-                        item={{
-                          title: item.title,
-                          slug: item.slug,
-                          url: item.url,
-                          cover: item.cover,
-                          type: "Schedule",
-                          epBadge: DAY_LABELS_ID[group.day] || group.day,
-                          source: "Donghive",
-                        }}
-                      />
-                    )
-                  )}
+                  {group.items.map((item, idx) => (
+                    <DonghuaCard key={`${item.slug}-${idx}`} item={item} />
+                  ))}
                 </div>
               </div>
             ))
@@ -221,18 +245,11 @@ export default async function ExplorePage({ searchParams }: ExplorePageProps) {
             </p>
           )}
 
-          {items.length > 0 ? (
+          {enrichedItems.length > 0 ? (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3.5 sm:gap-4">
-              {items.map((item: ScrapedCatalogItem, idx: number) => {
-                const cardItem: DonghuaCardItem = {
-                  ...item,
-                  status:
-                    tab === "completed" || tab === "movie"
-                      ? "Completed"
-                      : undefined,
-                };
-                return <DonghuaCard key={`${item.slug}-${idx}`} item={cardItem} />;
-              })}
+              {enrichedItems.map((item, idx) => (
+                <DonghuaCard key={`${item.slug}-${idx}`} item={item} />
+              ))}
             </div>
           ) : (
             <div className="rounded-2xl border border-white/10 bg-[#18181B] p-12 text-center space-y-2">
@@ -246,7 +263,7 @@ export default async function ExplorePage({ searchParams }: ExplorePageProps) {
           )}
 
           {/* Pagination */}
-          {!query && items.length > 0 && (
+          {!query && enrichedItems.length > 0 && (
             <div className="flex items-center justify-center gap-3 pt-4">
               {page > 1 && (
                 <Link
