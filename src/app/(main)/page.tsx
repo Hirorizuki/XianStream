@@ -63,7 +63,7 @@ export default async function HomePage() {
   }
 
   const [latestItems, popularItems, completedItems] = await Promise.all([
-    enrichCatalogWithEpisodes(latestRaw, { fetchMissing: false }),
+    enrichCatalogWithEpisodes(latestRaw, { fetchMissing: true, maxFetch: 12 }),
     enrichCatalogWithEpisodes(popularRaw, { fetchMissing: true, maxFetch: 6 }),
     enrichCatalogWithEpisodes(completedRaw, {
       fetchMissing: true,
