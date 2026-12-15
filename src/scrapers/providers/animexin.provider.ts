@@ -15,23 +15,38 @@ function getBaseUrl(): string {
   return (process.env.ANIMEXIN_BASE_URL || "https://animexin.dev").replace(/\/+$/, "");
 }
 
-function splitTitleAndEpisode(rawTitle: string, rawEpBadge: string, href: string) {
+function isMovieContent(title: string, url: string, type = ""): boolean {
+  return (
+    /^movie$/i.test(type.trim()) ||
+    /\bmovie\b/i.test(title) ||
+    /-movie(?:-|$)/i.test(url)
+  );
+}
+
+function splitTitleAndEpisode(
+  rawTitle: string,
+  rawEpBadge: string,
+  href: string,
+  type = ""
+) {
   let title = rawTitle;
   let epBadge = rawEpBadge;
+  const movieFlag = isMovieContent(rawTitle, href, type);
 
   // 1. Cek pola "Judul Donghua Episode 46 [254]" atau "Judul Donghua Ep 204"
-  const epMatch = title.match(/\bEp(?:isode)?\.?\s+(\d+(?:\.\d+)?(?:\s*\[\d+\])?)/i);
+  // Hanya ambil angka episode utama di depan (abaikan angka kumulatif dalam [254])
+  const epMatch = title.match(/\bEp(?:isode)?\.?\s+(\d+(?:\.\d+)?)/i);
   if (epMatch) {
     if (!epBadge || /^(ongoing|completed)$/i.test(epBadge)) {
       epBadge = `Episode ${epMatch[1].trim()}`;
     }
     title = title.slice(0, epMatch.index).trim();
   } else {
-    // 2. Cek pola angka sebelum "Indonesia, English Sub" (misal "... Immortality New 204 Indonesia, English Sub")
+    // 2. Cek pola angka sebelum "Indonesia, English Sub" (abaikan angka tahun 2020-2039)
     const numBeforeSub = title.match(
-      /\s+(\d+(?:\.\d+)?(?:\s*\[\d+\])?)\s+(?:Indonesia|English|Sub|Subtitle)\b/i
+      /\s+(\d+(?:\.\d+)?)(?:\s*\[\d+\])?\s+(?:Indonesia|English|Sub|Subtitle)\b/i
     );
-    if (numBeforeSub) {
+    if (numBeforeSub && !/^20[2-3]\d$/.test(numBeforeSub[1])) {
       if (!epBadge || /^(ongoing|completed)$/i.test(epBadge)) {
         epBadge = `Episode ${numBeforeSub[1].trim()}`;
       }
@@ -41,15 +56,26 @@ function splitTitleAndEpisode(rawTitle: string, rawEpBadge: string, href: string
       const urlEpMatch = href.match(/-ep(?:isode)?-(\d+(?:-\d+)?)/i);
       if (urlEpMatch) {
         epBadge = `Episode ${urlEpMatch[1].replace("-", ".")}`;
-      } else if (/\bmovie\b/i.test(title) || /-movie\b/i.test(href)) {
+      } else if (movieFlag) {
         epBadge = "Movie";
       }
     }
   }
 
-  // Rapikan jika epBadge dari .epx masih memakai "Ep 204"
-  if (epBadge && /^ep\.?\s+\d+/i.test(epBadge)) {
-    epBadge = epBadge.replace(/^ep\.?\s+/i, "Episode ");
+  // Jika terdeteksi Movie dan badge-nya terbaca ratusan/ribuan (misal tahun 2026), kunci ke Movie
+  if (movieFlag) {
+    const badgeNum = parseFloat((epBadge.match(/\d+(?:\.\d+)?/) || ["1"])[0]);
+    if (badgeNum > 20 || !epBadge) {
+      epBadge = "Movie";
+    }
+  }
+
+  // Rapikan jika epBadge dari .epx masih memakai "Ep 204" atau mengandung [254]
+  if (epBadge) {
+    epBadge = epBadge
+      .replace(/\s*\[\d+\]/g, "")
+      .replace(/^ep\.?\s+/i, "Episode ")
+      .trim();
   }
 
   // Bersihkan embel-embel subtitle jika masih tersisa di judul
@@ -96,7 +122,7 @@ export const animexinProvider: DonghuaScraperProvider = {
         ? `/page/${page}/`
         : `/`;
 
-    const html = await fetchHtml(`${base}${path}`, 900);
+    const html = await fetchHtml(`${base}${path}`, 600);
     const $ = cheerio.load(html);
     const list: ScrapedCatalogItem[] = [];
     const seen = new Set<string>();
@@ -122,7 +148,7 @@ export const animexinProvider: DonghuaScraperProvider = {
       const type = cleanText($(el).find(".typez").text()) || "ONA";
       const rawEpBadge = cleanText($(el).find(".epx").text());
 
-      const { title, epBadge } = splitTitleAndEpisode(rawTitle, rawEpBadge, href);
+      const { title, epBadge } = splitTitleAndEpisode(rawTitle, rawEpBadge, href, type);
       const seriesUrl = toSeriesUrl(href, base);
 
       if (title) {
@@ -165,7 +191,7 @@ export const animexinProvider: DonghuaScraperProvider = {
       const type = cleanText($(el).find(".typez").text()) || "ONA";
       const rawEpBadge = cleanText($(el).find(".epx").text());
 
-      const { title, epBadge } = splitTitleAndEpisode(rawTitle, rawEpBadge, href);
+      const { title, epBadge } = splitTitleAndEpisode(rawTitle, rawEpBadge, href, type);
       const seriesUrl = toSeriesUrl(href, base);
 
       if (title) {
@@ -192,7 +218,10 @@ export const animexinProvider: DonghuaScraperProvider = {
 
     $(".bixbox").each((_, box) => {
       const dayRaw = $(box).find(".releases h3, h3").first().text().trim();
-      if (!dayRaw || !/monday|tuesday|wednesday|thursday|friday|saturday|sunday/i.test(dayRaw)) {
+      if (
+        !dayRaw ||
+        !/monday|tuesday|wednesday|thursday|friday|saturday|sunday/i.test(dayRaw)
+      ) {
         return;
       }
 
@@ -228,12 +257,31 @@ export const animexinProvider: DonghuaScraperProvider = {
   },
 
   async getDetail(url: string): Promise<ScrapedDonghuaDetail> {
-    const html = await fetchHtml(url, 1800);
-    const $ = cheerio.load(html);
+    let html = await fetchHtml(url, 300);
+    let $ = cheerio.load(html);
     const origin = new URL(url).origin;
+
+    // Jika URL yang masuk adalah halaman episode (bukan /anime/...), cari link induk seri terlebih dahulu
+    if (!/\/anime\//i.test(url)) {
+      const parentSeriesUrl = normalizeUrl(
+        $(
+          ".naveps .nvsc a, .ts-breadcrumb a[href*='/anime/'], .single-info .infox h2 a, a:contains('All Episodes')"
+        )
+          .first()
+          .attr("href"),
+        origin
+      );
+
+      if (parentSeriesUrl && /\/anime\//i.test(parentSeriesUrl)) {
+        url = parentSeriesUrl;
+        html = await fetchHtml(url, 300);
+        $ = cheerio.load(html);
+      }
+    }
 
     const rawTitle = cleanText($("h1.entry-title").text()) || "Tanpa Judul";
     const title = rawTitle
+      .replace(/\bEp(?:isode)?\.?\s+\d+.*$/i, "")
       .replace(/\b(Indonesia|English|Sub|Subtitle).*$/i, "")
       .replace(/[-–:|]+$/, "")
       .trim();
@@ -268,47 +316,125 @@ export const animexinProvider: DonghuaScraperProvider = {
         .replace(/^English\s*/i, "")
     );
 
-    const episodes: ScrapedEpisodeItem[] = [];
-    const seenEp = new Set<string>();
-    $(".eplister ul li a").each((_, el) => {
-      const epUrl = normalizeUrl($(el).attr("href"), origin);
-      if (!epUrl || seenEp.has(epUrl)) return;
-      seenEp.add(epUrl);
+    const movieFlag = isMovieContent(title, url, info["Type"] || "");
 
-      const rawNum = cleanText($(el).find(".epl-num").text());
-      const epTitle = cleanText($(el).find(".epl-title").text());
+    const parseEpisodesFromDoc = (doc: cheerio.CheerioAPI): ScrapedEpisodeItem[] => {
+      const list: ScrapedEpisodeItem[] = [];
+      const seenEp = new Set<string>();
 
-      const titleEpMatch = epTitle.match(/\bEp(?:isode)?\.?\s+(\d+(?:\.\d+)?)/i);
-      const urlEpMatch = epUrl.match(/-ep(?:isode)?-(\d+(?:-\d+)?)/i);
-      const fallbackNumMatch = rawNum.match(/\d+(?:\.\d+)?/);
+      doc(
+        ".eplister ul li a, .episodelist ul li a, #singlepisode .episodelist li a, #episode_list li a"
+      ).each((_, el) => {
+        const epUrl = normalizeUrl(doc(el).attr("href"), origin);
+        if (!epUrl || epUrl === "#" || seenEp.has(epUrl)) return;
+        seenEp.add(epUrl);
 
-      const epNumStr = titleEpMatch
-        ? titleEpMatch[1]
-        : urlEpMatch
-        ? urlEpMatch[1].replace("-", ".")
-        : fallbackNumMatch
-        ? fallbackNumMatch[0]
-        : String(episodes.length + 1);
+        const rawNum = cleanText(doc(el).find(".epl-num").text()).replace(
+          /\s*\[\d+\]/g,
+          ""
+        );
+        const epTitle = cleanText(
+          doc(el).find(".epl-title, .playinfo h4, .playinfo span").first().text() ||
+            doc(el).text()
+        );
 
-      const parsedNum = parseFloat(epNumStr) || episodes.length + 1;
-      const displayNum = epNumStr;
+        // Prioritas 1: Kata "Episode X" atau "Ep X" pada judul episode
+        const titleEpMatch = epTitle.match(/\bEp(?:isode)?\.?\s+(\d+(?:\.\d+)?)/i);
+        // Prioritas 2: "-episode-X-" pada URL
+        const urlEpMatch = epUrl.match(/-ep(?:isode)?-(\d+(?:-\d+)?)/i);
+        // Prioritas 3: Kolom nomor .epl-num (abaikan angka tahun 2020-2039)
+        const fallbackNumMatch = rawNum.match(/\d+(?:\.\d+)?/);
+        const validFallback =
+          fallbackNumMatch && !/^20[2-3]\d$/.test(fallbackNumMatch[0])
+            ? fallbackNumMatch[0]
+            : null;
 
-      episodes.push({
-        num: displayNum,
-        episodeNumber: parsedNum,
-        slug: `episode-${displayNum.replace(".", "-")}`,
-        title: epTitle || `Episode ${displayNum}`,
-        date: cleanText($(el).find(".epl-date").text()),
-        url: epUrl,
+        const epNumStr = titleEpMatch
+          ? titleEpMatch[1]
+          : urlEpMatch
+          ? urlEpMatch[1].replace("-", ".")
+          : validFallback
+          ? validFallback
+          : String(list.length + 1);
+
+        const parsedNum = parseFloat(epNumStr) || list.length + 1;
+        const displayNum = epNumStr;
+
+        list.push({
+          num: displayNum,
+          episodeNumber: parsedNum,
+          slug: `episode-${displayNum.replace(".", "-")}`,
+          title: epTitle || `Episode ${displayNum}`,
+          date: cleanText(doc(el).find(".epl-date").text()),
+          url: epUrl,
+        });
       });
-    });
+
+      return list;
+    };
+
+    let episodes = parseEpisodesFromDoc($);
+
+    // Fallback: Jika halaman /anime/... hasil tebakan slug masih 0 episode,
+    // cari via endpoint search AnimeXin lalu ambil dari link induk seri atau playlist post-nya
+    if (episodes.length === 0 && title && title !== "Tanpa Judul") {
+      try {
+        const searchHtml = await fetchHtml(
+          `${origin}/?s=${encodeURIComponent(title)}`,
+          300
+        );
+        const $search = cheerio.load(searchHtml);
+        const firstPostUrl = normalizeUrl(
+          $search(".listupd .bs .bsx a").first().attr("href"),
+          origin
+        );
+
+        if (firstPostUrl && firstPostUrl !== url) {
+          const postHtml = await fetchHtml(firstPostUrl, 300);
+          const $post = cheerio.load(postHtml);
+
+          const realSeriesUrl = normalizeUrl(
+            $post(
+              ".naveps .nvsc a, .ts-breadcrumb a[href*='/anime/'], .single-info .infox h2 a"
+            )
+              .first()
+              .attr("href"),
+            origin
+          );
+
+          if (realSeriesUrl && realSeriesUrl !== url) {
+            html = await fetchHtml(realSeriesUrl, 300);
+            $ = cheerio.load(html);
+            episodes = parseEpisodesFromDoc($);
+          }
+
+          if (episodes.length === 0) {
+            episodes = parseEpisodesFromDoc($post);
+          }
+        }
+      } catch {
+        // abaikan jika fallback gagal
+      }
+    }
+
+    // Jika ini adalah Movie/Single Video yang hanya punya 1 item tapi angkanya terbaca ratusan/tahun (misal 2026),
+    // paksa menjadi Episode 1 agar rapi seperti Movie
+    if (episodes.length === 1 && (movieFlag || episodes[0].episodeNumber > 500)) {
+      episodes[0] = {
+        ...episodes[0],
+        num: "1",
+        episodeNumber: 1,
+        slug: "episode-1",
+        title: movieFlag ? `${title} (Movie)` : episodes[0].title,
+      };
+    }
 
     if (episodes.length === 0 && $("#embed_holder iframe, .player-embed iframe").length > 0) {
       episodes.push({
         num: "1",
         episodeNumber: 1,
         slug: "episode-1",
-        title: `${title} (Full)`,
+        title: movieFlag ? `${title} (Movie)` : `${title} (Full)`,
         date: "",
         url,
       });
