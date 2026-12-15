@@ -9,6 +9,12 @@ interface HeroSliderProps {
   items: ScrapedCatalogItem[];
 }
 
+const FALLBACK_POSTER =
+  "data:image/svg+xml;utf8," +
+  encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400" viewBox="0 0 300 400"><rect width="300" height="400" fill="#18181b"/><text x="50%" y="50%" dominant-baseline="middle" text-anchor="middle" fill="#52525b" font-family="sans-serif" font-size="14">No Poster</text></svg>`
+  );
+
 export function HeroSlider({ items }: HeroSliderProps) {
   const slides = items.slice(0, 5);
   const [current, setCurrent] = useState(0);
@@ -25,7 +31,7 @@ export function HeroSlider({ items }: HeroSliderProps) {
   const activeItem = slides[current];
   const safeCover = activeItem.cover
     ? `/api/image-proxy?url=${encodeURIComponent(activeItem.cover)}`
-    : "/images/placeholder-poster.webp";
+    : FALLBACK_POSTER;
 
   return (
     <section className="relative mx-auto max-w-7xl px-4 pt-4 sm:px-6">
@@ -35,6 +41,9 @@ export function HeroSlider({ items }: HeroSliderProps) {
         <img
           src={safeCover}
           alt={activeItem.title}
+          onError={(e) => {
+            e.currentTarget.src = FALLBACK_POSTER;
+          }}
           className="absolute inset-0 h-full w-full object-cover object-center scale-105 blur-[2px] opacity-45 transition-all duration-700"
         />
         <div className="absolute inset-0 bg-gradient-to-t from-[#09090B] via-[#09090B]/60 to-transparent" />
@@ -86,6 +95,9 @@ export function HeroSlider({ items }: HeroSliderProps) {
             <img
               src={safeCover}
               alt={activeItem.title}
+              onError={(e) => {
+                e.currentTarget.src = FALLBACK_POSTER;
+              }}
               className="h-72 w-48 rounded-2xl object-cover border border-white/15 shadow-2xl"
             />
           </div>
