@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Inter } from "next/font/google";
 import "./globals.css";
 import { SessionProvider } from "next-auth/react";
+import { auth } from "@/auth";
 import { InstallAppPrompt } from "@/components/layout/InstallAppPrompt";
 
 const inter = Inter({
@@ -31,17 +32,19 @@ export const viewport: Viewport = {
   maximumScale: 1,
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const session = await auth();
+
   return (
     <html lang="id" className="dark">
       <body
         className={`${inter.className} min-h-screen bg-[#09090B] text-zinc-100 antialiased selection:bg-violet-600 selection:text-white`}
       >
-        <SessionProvider>
+        <SessionProvider session={session}>
           {children}
           <InstallAppPrompt />
         </SessionProvider>
