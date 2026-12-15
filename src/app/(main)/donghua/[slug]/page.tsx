@@ -48,11 +48,16 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
   }
 
   // 3. Sinkronkan detail & daftar episode terbaru jika memiliki sourceUrl
+  const hasCorruptEpisodeNumber = donghua.episodes.some(
+    (ep) => !Number.isFinite(ep.episodeNumber) || ep.episodeNumber > 5000
+  );
+
   const shouldRefresh =
     donghua.sourceUrl &&
     (!donghua.lastScrapedAt ||
       Date.now() - donghua.lastScrapedAt.getTime() > 1000 * 60 * 30 ||
-      donghua.episodes.length === 0);
+      donghua.episodes.length === 0 ||
+      hasCorruptEpisodeNumber);
 
   if (shouldRefresh && donghua.sourceUrl) {
     try {
@@ -60,6 +65,13 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
         scraperManager.getDetail(donghua.sourceUrl),
         donghua.anilistId ? Promise.resolve(null) : enrichWithAniList(donghua.title),
       ]);
+
+      // Jika sebelumnya ada episode corrupt (angka ribuan dari ID post), bersihkan dulu sebelum sync ulang
+      if (hasCorruptEpisodeNumber && detail.episodes.length > 0) {
+        await prisma.episode.deleteMany({
+          where: { donghuaId: donghua.id },
+        });
+      }
 
       // Simpan semua episode hasil scrape ke Neon PostgreSQL
       if (detail.episodes.length > 0) {
@@ -73,6 +85,7 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
                 },
               },
               update: {
+                episodeNumber: ep.episodeNumber,
                 title: ep.title,
                 sourceUrl: ep.url,
                 releaseDateText: ep.date || undefined,
@@ -119,9 +132,10 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
     : "/images/placeholder-poster.webp";
 
   const safeBanner = donghua.bannerUrl || safePoster;
-  const firstEpisode =
-    donghua.episodes[donghua.episodes.length - 1] || donghua.episodes[0];
+
+  // episodes diurutkan desc: index 0 = episode terbaru, index terakhir = episode paling awal
   const latestEpisode = donghua.episodes[0];
+  const firstEpisode = donghua.episodes[donghua.episodes.length - 1];
 
   return (
     <div className="pb-12">
