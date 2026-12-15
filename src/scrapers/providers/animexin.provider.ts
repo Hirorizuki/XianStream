@@ -240,15 +240,19 @@ export const animexinProvider: DonghuaScraperProvider = {
       if (!epUrl || seenEp.has(epUrl)) return;
       seenEp.add(epUrl);
 
-      const num = cleanText($(el).find(".epl-num").text());
-      const parsedNum = parseFloat(num.replace(/[^0-9.]/g, "")) || episodes.length + 1;
-      const epTitle = cleanText($(el).find(".epl-title").text()) || `Episode ${num}`;
+      const rawNum = cleanText($(el).find(".epl-num").text());
+      // Ambil angka episode pertama saja (misal "144-118" -> "144", "46 [254]" -> "46")
+      const firstNumMatch = rawNum.match(/\d+(?:\.\d+)?/);
+      const parsedNum = firstNumMatch ? parseFloat(firstNumMatch[0]) : episodes.length + 1;
+      const displayNum = firstNumMatch ? firstNumMatch[0] : String(parsedNum);
+
+      const epTitle = cleanText($(el).find(".epl-title").text()) || `Episode ${displayNum}`;
       const date = cleanText($(el).find(".epl-date").text());
 
       episodes.push({
-        num: num || String(parsedNum),
+        num: displayNum,
         episodeNumber: parsedNum,
-        slug: `episode-${String(parsedNum).replace(".", "-")}`,
+        slug: `episode-${displayNum.replace(".", "-")}`,
         title: epTitle,
         date,
         url: epUrl,
