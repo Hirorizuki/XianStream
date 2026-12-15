@@ -7,6 +7,7 @@ import { prisma } from "@/lib/prisma";
 import { DonghuaCard } from "@/components/donghua/DonghuaCard";
 import { enrichCatalogBatch, PendingSyncItem } from "@/lib/card-enrichment";
 import { CardAutoSync } from "@/components/donghua/CardAutoSync";
+import { CacheVersionGuard } from "@/components/system/CacheVersionGuard";
 
 export const revalidate = 60;
 
@@ -63,7 +64,6 @@ export default async function HomePage() {
     );
   }
 
-  // Enrich sekali secara terpadu agar tidak menembak request duplikat ke sumber
   const { items: enrichedAll, pendingSync } = await enrichCatalogBatch(
     allUniqueItems,
     {
@@ -97,6 +97,7 @@ export default async function HomePage() {
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 space-y-10">
+      <CacheVersionGuard />
       <CardAutoSync items={uniquePendingSync} />
 
       {/* Section 1: Rilisan Episode Terbaru */}
