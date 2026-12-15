@@ -6,6 +6,7 @@ import { prisma } from "@/lib/prisma";
 import { scraperManager } from "@/scrapers";
 import { enrichWithAniList } from "@/scrapers/anilist.provider";
 import { EpisodeList } from "@/components/donghua/EpisodeList";
+import { CacheVersionGuard } from "@/components/system/CacheVersionGuard";
 import {
   cleanSynopsisText,
   fetchAniListSynopsis,
@@ -60,7 +61,8 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
     let matched = null;
     try {
       const searchHits = await scraperManager.search(slug.replace(/-/g, " "));
-      matched = searchHits.find((item) => item.slug === slug) || searchHits[0] || null;
+      matched =
+        searchHits.find((item) => item.slug === slug) || searchHits[0] || null;
     } catch (err) {
       console.warn("[DonghuaDetail] Gagal mencari di scraper:", err);
     }
@@ -111,7 +113,7 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
     Boolean(validCachedSynopsis) && !isLikelyIndonesian(validCachedSynopsis);
 
   const highestCachedEp = donghua.episodes.reduce(
-    (max, ep) =>
+    (max: number, ep) =>
       Number.isFinite(ep.episodeNumber) && ep.episodeNumber > max
         ? ep.episodeNumber
         : max,
@@ -157,7 +159,9 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
           const cleanKeyword = snapshot.title
             .replace(/\b(Indonesia|English|Sub|Subtitle).*$/i, "")
             .trim();
-          const fallbackHits = await scraperManager.search(cleanKeyword).catch(() => []);
+          const fallbackHits = await scraperManager
+            .search(cleanKeyword)
+            .catch(() => []);
           const found =
             fallbackHits.find((item) => item.slug === snapshot.slug) ||
             fallbackHits[0];
@@ -178,7 +182,9 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
 
         const anilist = snapshot.anilistId
           ? null
-          : await enrichWithAniList(detail.title || snapshot.title).catch(() => null);
+          : await enrichWithAniList(detail.title || snapshot.title).catch(
+              () => null
+            );
 
         const anilistRaw = anilist as {
           synopsis?: string | null;
@@ -278,7 +284,8 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
               posterUrl: detail.cover || anilist?.coverUrl || snapshot.posterUrl,
               bannerUrl: anilist?.bannerUrl || snapshot.bannerUrl,
               anilistId: anilist?.anilistId || snapshot.anilistId,
-              studio: anilist?.studio || detail.info["Studio"] || snapshot.studio,
+              studio:
+                anilist?.studio || detail.info["Studio"] || snapshot.studio,
               releaseYear: anilist?.releaseYear || snapshot.releaseYear,
               rating: detail.rating || anilist?.rating || snapshot.rating,
               type: resolvedType,
@@ -301,7 +308,10 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
         new Promise((resolve) => setTimeout(resolve, 9000)),
       ]);
     } catch (err) {
-      console.warn("[DonghuaDetail] Gagal refresh scrape, menggunakan cache DB:", err);
+      console.warn(
+        "[DonghuaDetail] Gagal refresh scrape, menggunakan cache DB:",
+        err
+      );
     }
   } else if (needsSynopsisTranslation && validCachedSynopsis) {
     const translated = await translateToIndonesian(validCachedSynopsis);
@@ -339,6 +349,8 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
 
   return (
     <div className="pb-12">
+      <CacheVersionGuard />
+
       {/* Banner Header */}
       <div className="relative h-64 sm:h-80 w-full overflow-hidden bg-zinc-900">
         {/* eslint-disable-next-line @next/next/no-img-element */}
