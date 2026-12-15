@@ -5,9 +5,10 @@ import { scraperManager } from "@/scrapers";
 import { ScrapedCatalogItem } from "@/scrapers/types";
 import { prisma } from "@/lib/prisma";
 import { DonghuaCard } from "@/components/donghua/DonghuaCard";
-import { enrichCatalogWithEpisodes } from "@/lib/card-enrichment";
+import { enrichCatalogBatch, PendingSyncItem } from "@/lib/card-enrichment";
+import { CardAutoSync } from "@/components/donghua/CardAutoSync";
 
-export const revalidate = 600;
+export const revalidate = 60;
 
 export default async function HomePage() {
   const [latestRes, popularRes, completedRes] = await Promise.allSettled([
@@ -62,18 +63,42 @@ export default async function HomePage() {
     );
   }
 
-  const [latestItems, popularItems, completedItems] = await Promise.all([
-    enrichCatalogWithEpisodes(latestRaw, { fetchMissing: true, maxFetch: 12 }),
-    enrichCatalogWithEpisodes(popularRaw, { fetchMissing: true, maxFetch: 6 }),
-    enrichCatalogWithEpisodes(completedRaw, {
+  // Enrich sekali secara terpadu agar tidak menembak request duplikat ke sumber
+  const { items: enrichedAll, pendingSync } = await enrichCatalogBatch(
+    allUniqueItems,
+    {
       fetchMissing: true,
-      maxFetch: 6,
-      defaultStatus: "Completed",
-    }),
-  ]);
+      maxFetch: 12,
+      timeoutMs: 6500,
+    }
+  );
+
+  const enrichedMap = new Map(
+    enrichedAll.map((item) => [item.slug, item])
+  );
+
+  const latestItems = latestRaw.map(
+    (raw) => enrichedMap.get(raw.slug) || raw
+  );
+  const popularItems = popularRaw.map(
+    (raw) => enrichedMap.get(raw.slug) || raw
+  );
+  const completedItems = completedRaw.map((raw) => {
+    const found = enrichedMap.get(raw.slug) || raw;
+    return {
+      ...found,
+      status: "Completed",
+    };
+  });
+
+  const uniquePendingSync: PendingSyncItem[] = Array.from(
+    new Map(pendingSync.map((item) => [item.slug, item])).values()
+  );
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 space-y-10">
+      <CardAutoSync items={uniquePendingSync} />
+
       {/* Section 1: Rilisan Episode Terbaru */}
       <section className="space-y-4">
         <div className="flex items-center justify-between">
