@@ -65,7 +65,7 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
       update: {
         sourceUrl: matched.url,
         sourceName: matched.source,
-        ...(isMatchedMovie ? { type: "Movie", status: "COMPLETED" } : {}),
+        ...(isMatchedMovie ? { type: "Movie" } : {}),
       },
       create: {
         slug,
@@ -74,7 +74,6 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
         sourceName: matched.source,
         posterUrl: matched.cover || null,
         type: isMatchedMovie ? "Movie" : matched.type || "ONA",
-        status: isMatchedMovie ? "COMPLETED" : "ONGOING",
       },
       include: {
         episodes: { orderBy: { episodeNumber: "desc" } },
@@ -122,8 +121,6 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
           detail = null;
         }
 
-        // Jika halaman tebakan /anime/slug/ error ATAU hasilnya 0 episode,
-        // cari langsung lewat search AnimeXin untuk mengambil link post episode terbaru
         if (!detail || detail.episodes.length === 0) {
           const cleanKeyword = donghua!.title
             .replace(/\b(Indonesia|English|Sub|Subtitle).*$/i, "")
@@ -153,7 +150,6 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
 
         const movieTitle = `${detail.title || donghua!.title} (Movie)`;
 
-        // Normalisasi jika Movie / Single Video hanya 1 episode tapi angkanya ratusan/tahun
         const normalizedEpisodes =
           detail.episodes.length === 1 &&
           (isMovieRecord ||
@@ -218,39 +214,35 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
             ? "Movie"
             : detail.info?.["Type"] || donghua!.type;
 
-        const rawStatus = detail.info?.["Status"] || "";
-        const resolvedStatus =
-          isMovieRecord || /completed/i.test(rawStatus)
-            ? "COMPLETED"
-            : /hiatus/i.test(rawStatus)
-            ? "HIATUS"
-            : donghua!.status;
+        const updated = await prisma.donghua
+          .update({
+            where: { id: donghua!.id },
+            data: {
+              sourceUrl: activeSourceUrl,
+              title: detail.title || donghua!.title,
+              altTitle: detail.altTitle || donghua!.altTitle,
+              synopsis: detail.synopsis || donghua!.synopsis,
+              posterUrl: detail.cover || anilist?.coverUrl || donghua!.posterUrl,
+              bannerUrl: anilist?.bannerUrl || donghua!.bannerUrl,
+              anilistId: anilist?.anilistId || donghua!.anilistId,
+              studio: anilist?.studio || detail.info["Studio"] || donghua!.studio,
+              releaseYear: anilist?.releaseYear || donghua!.releaseYear,
+              rating: detail.rating || anilist?.rating || donghua!.rating,
+              type: resolvedType,
+              lastScrapedAt: new Date(),
+            },
+            include: {
+              episodes: { orderBy: { episodeNumber: "desc" } },
+              genres: { include: { genre: true } },
+            },
+          })
+          .catch(() => null);
 
-        donghua = await prisma.donghua.update({
-          where: { id: donghua!.id },
-          data: {
-            sourceUrl: activeSourceUrl,
-            title: detail.title || donghua!.title,
-            altTitle: detail.altTitle || donghua!.altTitle,
-            synopsis: detail.synopsis || donghua!.synopsis,
-            posterUrl: detail.cover || anilist?.coverUrl || donghua!.posterUrl,
-            bannerUrl: anilist?.bannerUrl || donghua!.bannerUrl,
-            anilistId: anilist?.anilistId || donghua!.anilistId,
-            studio: anilist?.studio || detail.info["Studio"] || donghua!.studio,
-            releaseYear: anilist?.releaseYear || donghua!.releaseYear,
-            rating: detail.rating || anilist?.rating || donghua!.rating,
-            type: resolvedType,
-            status: resolvedStatus,
-            lastScrapedAt: new Date(),
-          },
-          include: {
-            episodes: { orderBy: { episodeNumber: "desc" } },
-            genres: { include: { genre: true } },
-          },
-        });
+        if (updated) {
+          donghua = updated;
+        }
       };
 
-      // Batasi maksimal 7 detik agar tidak pernah kena Function Timeout di Vercel
       await Promise.race([
         refreshTask(),
         new Promise((resolve) => setTimeout(resolve, 7000)),
@@ -269,6 +261,7 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
   const latestEpisode = donghua.episodes[0];
   const firstEpisode = donghua.episodes[donghua.episodes.length - 1];
   const isMovieDisplay = isMovieRecord || /^movie$/i.test(donghua.type || "");
+  const displayStatus = isMovieDisplay ? "COMPLETED" : donghua.status;
 
   return (
     <div className="pb-12">
@@ -310,12 +303,12 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
             <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
               <span
                 className={`rounded-md px-2.5 py-0.5 text-xs font-bold border ${
-                  donghua.status === "COMPLETED"
+                  displayStatus === "COMPLETED"
                     ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
                     : "bg-violet-600/20 border-violet-500/40 text-violet-300"
                 }`}
               >
-                {donghua.status}
+                {displayStatus}
               </span>
               <span
                 className={`rounded-md px-2.5 py-0.5 text-xs font-semibold ${
