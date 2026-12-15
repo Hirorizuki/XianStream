@@ -1,19 +1,26 @@
 import type { Metadata, Viewport } from "next";
-import { Plus_Jakarta_Sans } from "next/font/google";
-import { SessionProvider } from "next-auth/react";
-import { auth } from "@/auth";
+import { Inter } from "next/font/google";
 import "./globals.css";
+import { InstallAppPrompt } from "@/components/layout/InstallAppPrompt";
 
-const jakarta = Plus_Jakarta_Sans({
+const inter = Inter({
   subsets: ["latin"],
-  weight: ["400", "500", "600", "700", "800"],
+  display: "swap",
 });
 
 export const metadata: Metadata = {
-  title: "XianStream — Nonton Donghua Sub Indo HD",
+  title: {
+    default: "XianStream - Nonton Donghua Sub Indo",
+    template: "%s | XianStream",
+  },
   description:
-    "Platform streaming donghua modern dengan update tercepat, multi-server Sub Indo, dan ruang komunitas kultivator.",
-  manifest: "/manifest.json",
+    "Platform streaming donghua subtitle Indonesia gratis, ringan, dan bebas iklan mengganggu.",
+  manifest: "/manifest.webmanifest",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: "XianStream",
+  },
 };
 
 export const viewport: Viewport = {
@@ -23,17 +30,18 @@ export const viewport: Viewport = {
   maximumScale: 1,
 };
 
-export default async function RootLayout({
+export default function RootLayout({
   children,
-}: {
+}: Readonly<{
   children: React.ReactNode;
-}) {
-  const session = await auth();
-
+}>) {
   return (
     <html lang="id" className="dark">
-      <body className={`${jakarta.className} bg-[#09090B] text-zinc-100 antialiased`}>
-        <SessionProvider session={session}>{children}</SessionProvider>
+      <body
+        className={`${inter.className} min-h-screen bg-[#09090B] text-zinc-100 antialiased selection:bg-violet-600 selection:text-white`}
+      >
+        {children}
+        <InstallAppPrompt />
       </body>
     </html>
   );
