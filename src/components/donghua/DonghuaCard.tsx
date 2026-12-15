@@ -6,6 +6,7 @@ import { ScrapedCatalogItem } from "@/scrapers/types";
 export type DonghuaCardItem = ScrapedCatalogItem & {
   episodeNumber?: string | number | null;
   latestEpisode?: string | number | null;
+  totalEpisodes?: number | null;
   status?: string | null;
 };
 
@@ -19,6 +20,16 @@ const FALLBACK_POSTER =
   encodeURIComponent(
     `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400" viewBox="0 0 300 400"><rect width="300" height="400" fill="#18181b"/><text x="50%" y="50%" dominant-baseline="middle" text-anchor="middle" fill="#52525b" font-family="sans-serif" font-size="14">No Poster</text></svg>`
   );
+
+function extractNumericEpisode(raw?: string | number | null): number | null {
+  if (raw === undefined || raw === null) return null;
+  const cleaned = String(raw).replace(/\s*\[\d+\]/g, "").trim();
+  if (!cleaned) return null;
+  const match = cleaned.match(/(\d+(?:\.\d+)?)/);
+  if (!match) return null;
+  const num = parseFloat(match[1]);
+  return Number.isFinite(num) && num > 0 ? num : null;
+}
 
 function parseCardMeta(item: DonghuaCardItem) {
   const rawBadge = (item.epBadge || "").trim();
@@ -34,17 +45,35 @@ function parseCardMeta(item: DonghuaCardItem) {
 
   const typeLabel = isMovie ? "Movie" : rawType || "ONA";
 
-  // 1. Badge Bawah Poster (Movie vs Episode X)
-  const directEp = item.episodeNumber ?? item.latestEpisode;
+  // 1. Badge Ungu Bawah Poster — Prioritaskan data dari Daftar Episode (latestEpisode / totalEpisodes)
+  const directEp = item.latestEpisode ?? item.episodeNumber;
+  const directEpNum = extractNumericEpisode(directEp);
+  const badgeEpNum = !isStatusText ? extractNumericEpisode(rawBadge) : null;
+  const resolvedLatestNum =
+    directEpNum !== null && badgeEpNum !== null
+      ? Math.max(directEpNum, badgeEpNum)
+      : directEpNum ?? badgeEpNum;
+
   let episodeBadge: string | null = null;
 
   if (isMovie) {
     episodeBadge = "Full Movie";
-  } else if (directEp !== undefined && directEp !== null && String(directEp).trim() !== "") {
+  } else if (resolvedLatestNum !== null) {
+    episodeBadge = `Episode ${resolvedLatestNum}`;
+  } else if (
+    directEp !== undefined &&
+    directEp !== null &&
+    String(directEp).trim() !== ""
+  ) {
     const epStr = String(directEp).trim().replace(/\s*\[\d+\]/g, "");
     episodeBadge = /^ep(isode)?\b/i.test(epStr)
       ? epStr.replace(/^ep(isode)?\.?\s*/i, "Episode ")
       : `Episode ${epStr}`;
+  } else if (
+    typeof item.totalEpisodes === "number" &&
+    item.totalEpisodes > 0
+  ) {
+    episodeBadge = `Episode ${item.totalEpisodes}`;
   } else if (rawBadge && !isStatusText) {
     const cleanBadge = rawBadge.replace(/\s*\[\d+\]/g, "").trim();
     if (/^ep(isode)?\b/i.test(cleanBadge)) {
@@ -120,7 +149,7 @@ export function DonghuaCard({ item, rank }: DonghuaCardProps) {
           </span>
         )}
 
-        {/* Episode / Movie Badge Bawah */}
+        {/* Badge Ungu Episode / Movie Bawah Cover */}
         {episodeBadge && (
           <span
             className={`absolute bottom-2.5 left-2.5 rounded-md px-2 py-0.5 text-[11px] font-bold shadow ${
