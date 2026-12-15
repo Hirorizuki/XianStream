@@ -100,18 +100,17 @@ export default async function ExplorePage({ searchParams }: ExplorePageProps) {
     );
   }
 
-  // Sinkronkan badge ungu cover dengan Daftar Episode di DB / halaman seri
+  // Ambil jumlah episode langsung dari Daftar Episode di DB / halaman seri
   const enrichedItems: DonghuaCardItem[] =
     tab !== "schedule" && items.length > 0
       ? await enrichCatalogWithEpisodes(items, {
-          fetchMissing: tab !== "ongoing" && tab !== "movie",
-          maxFetch: 6,
+          fetchMissing: tab !== "movie",
+          maxFetch: 12,
           defaultStatus:
             tab === "completed" || tab === "movie" ? "Completed" : undefined,
         })
       : [];
 
-  // Sinkronkan juga jadwal rilis dengan Daftar Episode di DB
   const enrichedScheduleGroups =
     tab === "schedule" && scheduleGroups.length > 0
       ? await Promise.all(
