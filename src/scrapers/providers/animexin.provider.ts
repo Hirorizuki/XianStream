@@ -15,6 +15,34 @@ function getBaseUrl(): string {
   return (process.env.ANIMEXIN_BASE_URL || "https://animexin.dev").replace(/\/+$/, "");
 }
 
+function splitTitleAndEpisode(rawTitle: string, rawEpBadge: string, href: string) {
+  let title = rawTitle;
+  let epBadge = rawEpBadge;
+
+  // 1. Cek pola "Judul Donghua Episode 46 [254] Indonesia, English Sub"
+  const epMatch = title.match(/\bEpisode\s+(\d+(?:\.\d+)?(?:\s*\[\d+\])?)/i);
+  if (epMatch) {
+    if (!epBadge) {
+      epBadge = `Episode ${epMatch[1].trim()}`;
+    }
+    title = title.slice(0, epMatch.index).trim();
+  } else if (!epBadge) {
+    // 2. Fallback ambil nomor episode dari URL (-episode-46-)
+    const urlEpMatch = href.match(/-episode-(\d+(?:-\d+)?)/i);
+    if (urlEpMatch) {
+      epBadge = `Episode ${urlEpMatch[1].replace("-", ".")}`;
+    }
+  }
+
+  // Bersihkan embel-embel subtitle jika masih tersisa di judul
+  title = title
+    .replace(/\b(Indonesia|English|Sub|Subtitle).*$/i, "")
+    .replace(/[-–:|]+$/, "")
+    .trim();
+
+  return { title, epBadge };
+}
+
 export const animexinProvider: DonghuaScraperProvider = {
   name: "AnimeXin",
 
@@ -24,7 +52,6 @@ export const animexinProvider: DonghuaScraperProvider = {
 
   async getCatalog(mode: "ongoing" | "popular", page = 1): Promise<ScrapedCatalogItem[]> {
     const base = getBaseUrl();
-    // Halaman utama (/) & /page/X/ memuat label episode terbaru (.epx = "Ep 46 [254]", "Ep 171", dst.)
     const path =
       mode === "popular"
         ? page > 1
@@ -39,7 +66,6 @@ export const animexinProvider: DonghuaScraperProvider = {
     const list: ScrapedCatalogItem[] = [];
     const seen = new Set<string>();
 
-    // Pada beranda (/), blok kedua (.bixbox) berisi "Latest Release" dengan nomor episode lengkap
     const container =
       mode === "ongoing" && $(".listupd").length > 1
         ? $(".listupd").eq(1)
@@ -50,7 +76,7 @@ export const animexinProvider: DonghuaScraperProvider = {
       if (!href || seen.has(href)) return;
       seen.add(href);
 
-      const title = cleanText(
+      const rawTitle = cleanText(
         $(el).attr("title") ||
           $(el).find(".tt").clone().children().remove().end().text()
       );
@@ -59,9 +85,11 @@ export const animexinProvider: DonghuaScraperProvider = {
         base
       );
       const type = cleanText($(el).find(".typez").text()) || "ONA";
-      const epBadge = cleanText($(el).find(".epx").text());
+      const rawEpBadge = cleanText($(el).find(".epx").text());
 
-      // Ubah URL episode (/judul-episode-171-subtitle-indonesia/) menjadi URL seri (/anime/judul/) jika perlu
+      const { title, epBadge } = splitTitleAndEpisode(rawTitle, rawEpBadge, href);
+
+      // Arahkan URL episode ke halaman seri (/anime/slug/) agar klik kartu membuka detail seri
       let seriesUrl = href;
       const epSlugMatch = href.match(/\/([^/]+?)-episode-\d+[^/]*\/?$/i);
       if (epSlugMatch) {
@@ -96,7 +124,7 @@ export const animexinProvider: DonghuaScraperProvider = {
       if (!href || seen.has(href)) return;
       seen.add(href);
 
-      const title = cleanText(
+      const rawTitle = cleanText(
         $(el).attr("title") ||
           $(el).find(".tt").clone().children().remove().end().text() ||
           $(el).find("h2").text()
@@ -106,7 +134,9 @@ export const animexinProvider: DonghuaScraperProvider = {
         base
       );
       const type = cleanText($(el).find(".typez").text()) || "ONA";
-      const epBadge = cleanText($(el).find(".epx").text());
+      const rawEpBadge = cleanText($(el).find(".epx").text());
+
+      const { title, epBadge } = splitTitleAndEpisode(rawTitle, rawEpBadge, href);
 
       if (title) {
         results.push({
