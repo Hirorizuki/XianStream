@@ -7,24 +7,39 @@ import {
   ScrapedScheduleGroup,
 } from "./types";
 import { animexinProvider } from "./providers/animexin.provider";
+import { donghiveProvider } from "./providers/donghive.provider";
 
-const providers: DonghuaScraperProvider[] = [animexinProvider];
+const providers: DonghuaScraperProvider[] = [donghiveProvider, animexinProvider];
 
 export const scraperManager = {
   getProviderByUrl(url: string): DonghuaScraperProvider {
     return providers.find((p) => p.isMatchUrl(url)) || animexinProvider;
   },
 
-  async getCatalog(mode: CatalogMode, page = 1): Promise<ScrapedCatalogItem[]> {
-    return animexinProvider.getCatalog(mode, page);
+  getProviderByName(source?: "animexin" | "donghive"): DonghuaScraperProvider {
+    if (source === "donghive") return donghiveProvider;
+    return animexinProvider;
   },
 
-  async search(query: string): Promise<ScrapedCatalogItem[]> {
-    return animexinProvider.search(query);
+  async getCatalog(
+    mode: CatalogMode,
+    page = 1,
+    source?: "animexin" | "donghive"
+  ): Promise<ScrapedCatalogItem[]> {
+    return this.getProviderByName(source).getCatalog(mode, page);
   },
 
-  async getSchedule(): Promise<ScrapedScheduleGroup[]> {
-    return animexinProvider.getSchedule();
+  async search(
+    query: string,
+    source?: "animexin" | "donghive"
+  ): Promise<ScrapedCatalogItem[]> {
+    return this.getProviderByName(source).search(query);
+  },
+
+  async getSchedule(
+    source?: "animexin" | "donghive"
+  ): Promise<ScrapedScheduleGroup[]> {
+    return this.getProviderByName(source).getSchedule();
   },
 
   async getDetail(url: string): Promise<ScrapedDonghuaDetail> {
