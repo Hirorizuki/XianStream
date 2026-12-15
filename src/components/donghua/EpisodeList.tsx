@@ -13,12 +13,17 @@ export interface EpisodeListItem {
   date?: string | null;
 }
 
-interface EpisodeListProps {
+export interface EpisodeListProps {
   donghuaSlug: string;
   episodes: EpisodeListItem[];
+  totalEpisodes?: number;
 }
 
-export function EpisodeList({ donghuaSlug, episodes }: EpisodeListProps) {
+export function EpisodeList({
+  donghuaSlug,
+  episodes,
+  totalEpisodes,
+}: EpisodeListProps) {
   const [searchEp, setSearchEp] = useState("");
   const [ascending, setAscending] = useState(false);
   const [watchedSlugs, setWatchedSlugs] = useState<string[]>([]);
@@ -44,13 +49,31 @@ export function EpisodeList({ donghuaSlug, episodes }: EpisodeListProps) {
         : b.episodeNumber - a.episodeNumber
     );
 
+  const displayCount =
+    typeof totalEpisodes === "number" && totalEpisodes > 0
+      ? totalEpisodes
+      : episodes.length;
+
+  const hasPartialList =
+    typeof totalEpisodes === "number" && totalEpisodes > episodes.length;
+
   return (
     <div className="space-y-4">
       {/* Header & Filter Episode */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <h2 className="text-base sm:text-lg font-bold text-white">
-          Daftar Episode ({episodes.length})
-        </h2>
+        <div>
+          <h2 className="text-base sm:text-lg font-bold text-white">
+            {hasPartialList
+              ? `Daftar Episode (${episodes.length} Tersedia • Total ${totalEpisodes} Ep)`
+              : `Daftar Episode (${displayCount})`}
+          </h2>
+          {hasPartialList && (
+            <p className="text-[11px] text-zinc-400 mt-0.5">
+              Server sumber saat ini baru menyediakan {episodes.length} episode
+              terbaru dari total {totalEpisodes} episode.
+            </p>
+          )}
+        </div>
 
         <div className="flex items-center gap-2">
           <div className="relative flex-1 sm:w-48">
