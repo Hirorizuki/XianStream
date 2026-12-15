@@ -239,7 +239,6 @@ function parseCards(
   const containers = $(selector).not("#sidebar, .sidebar, #sidebar *, .sidebar *");
 
   if (pickPaginatedContainer && containers.length > 1) {
-    // Cari kontainer .listupd yang diikuti pagination (.hpage / .pagination), atau ambil yang terakhir di .postbody
     const paginatedBlock = containers
       .filter((_, el) => $(el).siblings(".hpage, .pagination").length > 0)
       .first();
@@ -483,6 +482,40 @@ export const donghiveProvider: DonghuaScraperProvider = {
     const base = getBaseUrl();
     const safePage = Math.max(1, Number(page) || 1);
 
+    if (mode === "ongoing") {
+      const latestUrl = safePage > 1 ? `${base}/page/${safePage}/` : `${base}/`;
+      try {
+        const html = await fetchHtml(latestUrl, 600);
+        const $ = cheerio.load(html);
+        const items = parseCards(
+          $,
+          base,
+          ".postbody .listupd, .listupd",
+          "ONA",
+          true
+        );
+        if (items.length > 0) {
+          return items;
+        }
+      } catch {
+        // Fallback ke arsip /anime/page/N/?order=update jika /page/N/ gagal
+      }
+
+      const fallbackUrl =
+        safePage > 1
+          ? `${base}/anime/page/${safePage}/?order=update`
+          : `${base}/anime/?order=update`;
+      const fallbackHtml = await fetchHtml(fallbackUrl, 600);
+      const $fallback = cheerio.load(fallbackHtml);
+      return parseCards(
+        $fallback,
+        base,
+        ".postbody .listupd, .listupd",
+        "ONA",
+        true
+      );
+    }
+
     let targetUrl = "";
     if (mode === "popular") {
       targetUrl =
@@ -494,17 +527,11 @@ export const donghiveProvider: DonghuaScraperProvider = {
         safePage > 1
           ? `${base}/anime/page/${safePage}/?type=movie&order=update`
           : `${base}/anime/?type=movie&order=update`;
-    } else if (mode === "completed") {
+    } else {
       targetUrl =
         safePage > 1
           ? `${base}/anime/page/${safePage}/?status=completed&order=update`
           : `${base}/anime/?status=completed&order=update`;
-    } else {
-      // Rilisan episode baru (ongoing / latest updates) menggunakan arsip halaman utama
-      targetUrl =
-        safePage > 1
-          ? `${base}/page/${safePage}/`
-          : `${base}/`;
     }
 
     const html = await fetchHtml(targetUrl, 600);
