@@ -2,6 +2,7 @@ import React from "react";
 import Link from "next/link";
 import { Search, Calendar, Flame, TrendingUp, Film, CheckCircle2 } from "lucide-react";
 import { scraperManager } from "@/scrapers";
+import { ScrapedCatalogItem, ScrapedScheduleGroup } from "@/scrapers/types";
 import { prisma } from "@/lib/prisma";
 import { DonghuaCard } from "@/components/donghua/DonghuaCard";
 
@@ -27,8 +28,8 @@ export default async function ExplorePage({ searchParams }: ExplorePageProps) {
   const tab = query ? "search" : params.tab || "ongoing";
   const page = Math.max(1, Number(params.page || 1));
 
-  let items = [];
-  let scheduleGroups = [];
+  let items: ScrapedCatalogItem[] = [];
+  let scheduleGroups: ScrapedScheduleGroup[] = [];
 
   if (query) {
     items = await scraperManager.search(query);
@@ -44,9 +45,31 @@ export default async function ExplorePage({ searchParams }: ExplorePageProps) {
     items = await scraperManager.getCatalog("ongoing", page);
   }
 
+  let hasNextPage = items.length >= 6;
+  if (!query && tab !== "schedule" && page > 1 && items.length > 0) {
+    try {
+      const mode =
+        tab === "popular" || tab === "movie" || tab === "completed"
+          ? tab
+          : "ongoing";
+      const firstPageItems = await scraperManager.getCatalog(mode, 1);
+      const firstSlugs = new Set<string>(
+        firstPageItems.map((i: ScrapedCatalogItem) => i.slug)
+      );
+      const allRepeated = items.every((i: ScrapedCatalogItem) =>
+        firstSlugs.has(i.slug)
+      );
+      if (allRepeated) {
+        hasNextPage = false;
+      }
+    } catch {
+      // Abaikan pengecekan halaman pertama jika gagal
+    }
+  }
+
   if (items.length > 0) {
     await Promise.allSettled(
-      items.map((item) => {
+      items.map((item: ScrapedCatalogItem) => {
         const isMovie =
           tab === "movie" ||
           /^movie$/i.test(item.type || "") ||
@@ -60,6 +83,7 @@ export default async function ExplorePage({ searchParams }: ExplorePageProps) {
             sourceName: item.source,
             posterUrl: item.cover || undefined,
             ...(isMovie ? { type: "Movie" } : {}),
+            ...(tab === "completed" ? { status: "COMPLETED" } : {}),
           },
           create: {
             slug: item.slug,
@@ -68,6 +92,7 @@ export default async function ExplorePage({ searchParams }: ExplorePageProps) {
             sourceName: item.source,
             posterUrl: item.cover || null,
             type: isMovie ? "Movie" : item.type || "ONA",
+            status: tab === "completed" ? "COMPLETED" : "ONGOING",
           },
         });
       })
@@ -156,26 +181,28 @@ export default async function ExplorePage({ searchParams }: ExplorePageProps) {
       {tab === "schedule" ? (
         <div className="space-y-8">
           {scheduleGroups.length > 0 ? (
-            scheduleGroups.map((group) => (
+            scheduleGroups.map((group: ScrapedScheduleGroup) => (
               <div key={group.day} className="space-y-3">
                 <h2 className="text-base font-bold text-violet-300 border-l-4 border-violet-500 pl-3">
                   {DAY_LABELS_ID[group.day] || group.day} ({group.items.length})
                 </h2>
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3.5">
-                  {group.items.map((item) => (
-                    <DonghuaCard
-                      key={item.slug}
-                      item={{
-                        title: item.title,
-                        slug: item.slug,
-                        url: item.url,
-                        cover: item.cover,
-                        type: "Schedule",
-                        epBadge: DAY_LABELS_ID[group.day] || group.day,
-                        source: "XianStream",
-                      }}
-                    />
-                  ))}
+                  {group.items.map(
+                    (item: ScrapedScheduleGroup["items"][number], idx: number) => (
+                      <DonghuaCard
+                        key={`${item.slug}-${idx}`}
+                        item={{
+                          title: item.title,
+                          slug: item.slug,
+                          url: item.url,
+                          cover: item.cover,
+                          type: "Schedule",
+                          epBadge: DAY_LABELS_ID[group.day] || group.day,
+                          source: "Donghive",
+                        }}
+                      />
+                    )
+                  )}
                 </div>
               </div>
             ))
@@ -196,9 +223,9 @@ export default async function ExplorePage({ searchParams }: ExplorePageProps) {
 
           {items.length > 0 ? (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3.5 sm:gap-4">
-              {items.map((item) => (
+              {items.map((item: ScrapedCatalogItem, idx: number) => (
                 <DonghuaCard
-                  key={item.slug}
+                  key={`${item.slug}-${idx}`}
                   item={{
                     ...item,
                     status:
@@ -220,7 +247,7 @@ export default async function ExplorePage({ searchParams }: ExplorePageProps) {
             </div>
           )}
 
-          {/* Pagination Sederhana */}
+          {/* Pagination */}
           {!query && items.length > 0 && (
             <div className="flex items-center justify-center gap-3 pt-4">
               {page > 1 && (
@@ -234,12 +261,14 @@ export default async function ExplorePage({ searchParams }: ExplorePageProps) {
               <span className="text-xs font-bold text-violet-400">
                 Halaman {page}
               </span>
-              <Link
-                href={`/explore?tab=${tab}&page=${page + 1}`}
-                className="rounded-xl border border-white/10 bg-[#18181B] px-4 py-2 text-xs font-semibold text-zinc-200 hover:border-violet-500"
-              >
-                Berikutnya
-              </Link>
+              {hasNextPage && (
+                <Link
+                  href={`/explore?tab=${tab}&page=${page + 1}`}
+                  className="rounded-xl border border-white/10 bg-[#18181B] px-4 py-2 text-xs font-semibold text-zinc-200 hover:border-violet-500"
+                >
+                  Berikutnya
+                </Link>
+              )}
             </div>
           )}
         </>
