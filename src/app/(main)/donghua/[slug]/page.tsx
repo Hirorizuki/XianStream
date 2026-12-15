@@ -6,6 +6,12 @@ import { prisma } from "@/lib/prisma";
 import { scraperManager } from "@/scrapers";
 import { enrichWithAniList } from "@/scrapers/anilist.provider";
 import { EpisodeList } from "@/components/donghua/EpisodeList";
+import {
+  cleanSynopsisText,
+  fetchAniListSynopsis,
+  isLikelyIndonesian,
+  translateToIndonesian,
+} from "@/lib/translate";
 
 export const maxDuration = 30;
 
@@ -88,7 +94,6 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
     });
   }
 
-  // Binding non-null eksplisit agar narrowing TypeScript tetap terjaga di seluruh closure
   let donghua = foundDonghua;
 
   // 3. Sinkronkan detail & daftar episode terbaru jika memiliki sourceUrl
@@ -101,6 +106,21 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
     /\bmovie\b/i.test(donghua.title) ||
     /-movie(?:-|$)/i.test(donghua.slug);
 
+  const validCachedSynopsis = cleanSynopsisText(donghua.synopsis);
+  const needsSynopsisTranslation =
+    Boolean(validCachedSynopsis) && !isLikelyIndonesian(validCachedSynopsis);
+
+  const highestCachedEp = donghua.episodes.reduce(
+    (max, ep) =>
+      Number.isFinite(ep.episodeNumber) && ep.episodeNumber > max
+        ? ep.episodeNumber
+        : max,
+    0
+  );
+
+  const hasIncompleteSeriesList =
+    !isMovieRecord && donghua.episodes.length === 1 && highestCachedEp > 1;
+
   const hasCorruptData =
     donghua.episodes.some(
       (ep) =>
@@ -109,13 +129,15 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
         (isMovieRecord && donghua.episodes.length === 1 && ep.episodeNumber !== 1)
     ) ||
     /\b(Indonesia|English|Sub|Subtitle)\b/i.test(donghua.title) ||
-    (donghua.sourceUrl !== null && donghua.sourceUrl !== fixedSourceUrl);
+    (donghua.sourceUrl !== null && donghua.sourceUrl !== fixedSourceUrl) ||
+    !validCachedSynopsis;
 
   const shouldRefresh =
     fixedSourceUrl &&
     (!donghua.lastScrapedAt ||
       Date.now() - donghua.lastScrapedAt.getTime() > 1000 * 60 * 15 ||
       donghua.episodes.length === 0 ||
+      hasIncompleteSeriesList ||
       hasCorruptData);
 
   if (shouldRefresh && fixedSourceUrl) {
@@ -157,6 +179,27 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
         const anilist = snapshot.anilistId
           ? null
           : await enrichWithAniList(detail.title || snapshot.title).catch(() => null);
+
+        const anilistRaw = anilist as {
+          synopsis?: string | null;
+          description?: string | null;
+        } | null;
+
+        let sourceSynopsis =
+          cleanSynopsisText(detail.synopsis) ||
+          cleanSynopsisText(anilistRaw?.synopsis) ||
+          cleanSynopsisText(anilistRaw?.description) ||
+          validCachedSynopsis;
+
+        if (!sourceSynopsis) {
+          sourceSynopsis = await fetchAniListSynopsis(
+            detail.title || snapshot.title
+          );
+        }
+
+        const translatedSynopsis = sourceSynopsis
+          ? await translateToIndonesian(sourceSynopsis)
+          : null;
 
         const movieTitle = `${detail.title || snapshot.title} (Movie)`;
 
@@ -231,7 +274,7 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
               sourceUrl: activeSourceUrl,
               title: detail.title || snapshot.title,
               altTitle: detail.altTitle || snapshot.altTitle,
-              synopsis: detail.synopsis || snapshot.synopsis,
+              synopsis: translatedSynopsis || snapshot.synopsis,
               posterUrl: detail.cover || anilist?.coverUrl || snapshot.posterUrl,
               bannerUrl: anilist?.bannerUrl || snapshot.bannerUrl,
               anilistId: anilist?.anilistId || snapshot.anilistId,
@@ -255,12 +298,32 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
 
       await Promise.race([
         refreshTask(),
-        new Promise((resolve) => setTimeout(resolve, 7000)),
+        new Promise((resolve) => setTimeout(resolve, 9000)),
       ]);
     } catch (err) {
       console.warn("[DonghuaDetail] Gagal refresh scrape, menggunakan cache DB:", err);
     }
+  } else if (needsSynopsisTranslation && validCachedSynopsis) {
+    const translated = await translateToIndonesian(validCachedSynopsis);
+    if (translated && translated !== validCachedSynopsis) {
+      const updated = await prisma.donghua
+        .update({
+          where: { id: donghua.id },
+          data: { synopsis: translated },
+          include: {
+            episodes: { orderBy: { episodeNumber: "desc" } },
+            genres: { include: { genre: true } },
+          },
+        })
+        .catch(() => null);
+
+      if (updated) {
+        donghua = updated;
+      }
+    }
   }
+
+  const finalSynopsis = cleanSynopsisText(donghua.synopsis);
 
   const safePoster = donghua.posterUrl
     ? `/api/image-proxy?url=${encodeURIComponent(donghua.posterUrl)}`
@@ -272,6 +335,7 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
   const firstEpisode = donghua.episodes[donghua.episodes.length - 1];
   const isMovieDisplay = isMovieRecord || /^movie$/i.test(donghua.type || "");
   const displayStatus = isMovieDisplay ? "COMPLETED" : donghua.status;
+  const availableEpisodeCount = donghua.episodes.length;
 
   return (
     <div className="pb-12">
@@ -360,7 +424,9 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
               )}
               <span className="inline-flex items-center gap-1.5">
                 <Tv className="h-3.5 w-3.5 text-violet-400" />
-                {isMovieDisplay ? "Full Movie" : `${donghua.episodes.length} Episode`}
+                {isMovieDisplay
+                  ? "Full Movie"
+                  : `${availableEpisodeCount} Episode`}
               </span>
             </div>
 
@@ -391,13 +457,13 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
             )}
 
             {/* Sinopsis */}
-            {donghua.synopsis && (
+            {finalSynopsis && (
               <div className="rounded-2xl border border-white/[0.06] bg-[#18181B]/80 p-4 text-left">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
                   Sinopsis
                 </h3>
                 <p className="text-xs sm:text-sm leading-relaxed text-zinc-300">
-                  {donghua.synopsis}
+                  {finalSynopsis}
                 </p>
               </div>
             )}
@@ -408,6 +474,7 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
         <div className="rounded-3xl border border-white/[0.06] bg-[#18181B]/60 p-4 sm:p-6">
           <EpisodeList
             donghuaSlug={donghua.slug}
+            totalEpisodes={isMovieDisplay ? 1 : availableEpisodeCount}
             episodes={donghua.episodes.map((ep) => ({
               id: ep.id,
               num: isMovieDisplay ? "Movie" : String(ep.episodeNumber),
