@@ -241,20 +241,30 @@ export const animexinProvider: DonghuaScraperProvider = {
       seenEp.add(epUrl);
 
       const rawNum = cleanText($(el).find(".epl-num").text());
-      // Ambil angka episode pertama saja (misal "144-118" -> "144", "46 [254]" -> "46")
-      const firstNumMatch = rawNum.match(/\d+(?:\.\d+)?/);
-      const parsedNum = firstNumMatch ? parseFloat(firstNumMatch[0]) : episodes.length + 1;
-      const displayNum = firstNumMatch ? firstNumMatch[0] : String(parsedNum);
+      const epTitle = cleanText($(el).find(".epl-title").text());
 
-      const epTitle = cleanText($(el).find(".epl-title").text()) || `Episode ${displayNum}`;
-      const date = cleanText($(el).find(".epl-date").text());
+      // Di AnimeXin, .epl-num berisi ID post internal (misal 11690), sedangkan nomor episode asli ada di .epl-title ("... Episode 116 [90] ...")
+      const titleEpMatch = epTitle.match(/\bEpisode\s+(\d+(?:\.\d+)?)/i);
+      const urlEpMatch = epUrl.match(/-episode-(\d+(?:-\d+)?)/i);
+      const fallbackNumMatch = rawNum.match(/\d+(?:\.\d+)?/);
+
+      const epNumStr = titleEpMatch
+        ? titleEpMatch[1]
+        : urlEpMatch
+        ? urlEpMatch[1].replace("-", ".")
+        : fallbackNumMatch
+        ? fallbackNumMatch[0]
+        : String(episodes.length + 1);
+
+      const parsedNum = parseFloat(epNumStr) || episodes.length + 1;
+      const displayNum = epNumStr;
 
       episodes.push({
         num: displayNum,
         episodeNumber: parsedNum,
         slug: `episode-${displayNum.replace(".", "-")}`,
-        title: epTitle,
-        date,
+        title: epTitle || `Episode ${displayNum}`,
+        date: cleanText($(el).find(".epl-date").text()),
         url: epUrl,
       });
     });
@@ -374,3 +384,6 @@ export const animexinProvider: DonghuaScraperProvider = {
     };
   },
 };
+```[cite: 8, 9]
+
+Setelah di-push dan deploy selesai, badge di daftar episode akan berubah menjadi **`EP 116`**, **`EP 115`**, **`EP 31`** sesuai nomor episode aslinya[cite: 8].
