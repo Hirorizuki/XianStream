@@ -7,6 +7,7 @@ import { prisma } from "@/lib/prisma";
 import { DonghuaCard, DonghuaCardItem } from "@/components/donghua/DonghuaCard";
 import { enrichCatalogBatch, PendingSyncItem } from "@/lib/card-enrichment";
 import { CardAutoSync } from "@/components/donghua/CardAutoSync";
+import { CacheVersionGuard } from "@/components/system/CacheVersionGuard";
 
 export const revalidate = 60;
 
@@ -142,6 +143,7 @@ export default async function ExplorePage({ searchParams }: ExplorePageProps) {
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 space-y-6">
+      <CacheVersionGuard />
       <CardAutoSync items={pendingSync} />
 
       {/* Search Bar */}
