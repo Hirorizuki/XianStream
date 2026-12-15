@@ -384,6 +384,3 @@ export const animexinProvider: DonghuaScraperProvider = {
     };
   },
 };
-```[cite: 8, 9]
-
-Setelah di-push dan deploy selesai, badge di daftar episode akan berubah menjadi **`EP 116`**, **`EP 115`**, **`EP 31`** sesuai nomor episode aslinya[cite: 8].
