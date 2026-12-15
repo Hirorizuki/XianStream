@@ -8,6 +8,7 @@ import { DonghuaCard } from "@/components/donghua/DonghuaCard";
 import { enrichCatalogBatch, PendingSyncItem } from "@/lib/card-enrichment";
 import { CardAutoSync } from "@/components/donghua/CardAutoSync";
 import { CacheVersionGuard } from "@/components/system/CacheVersionGuard";
+import { PopularPosterGrid } from "@/components/donghua/PopularPosterGrid";
 
 export const revalidate = 60;
 
@@ -99,6 +100,8 @@ export default async function HomePage() {
     <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 space-y-10">
       <CacheVersionGuard />
       <CardAutoSync items={uniquePendingSync} />
+
+      <PopularPosterGrid />
 
       {/* Section 1: Rilisan Episode Terbaru */}
       <section className="space-y-4">
