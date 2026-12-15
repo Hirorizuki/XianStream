@@ -3,40 +3,20 @@
 import React, { useState } from "react";
 import { Flame } from "lucide-react";
 
-const COLLAGE_IMAGE_URL = "https://files.catbox.moe/iqkmth.png";
+const POSTER_IMAGE_URL = "https://files.catbox.moe/iqkmth.png";
 
 const FALLBACK_POSTER_IMAGE =
   "data:image/svg+xml;utf8," +
   encodeURIComponent(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="440" viewBox="0 0 320 440"><rect width="320" height="440" fill="#18181b"/><text x="50%" y="50%" dominant-baseline="middle" text-anchor="middle" fill="#71717a" font-family="sans-serif" font-size="14">Donghua Populer</text></svg>`
+    `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630"><rect width="1200" height="630" fill="#18181b"/><text x="50%" y="50%" dominant-baseline="middle" text-anchor="middle" fill="#71717a" font-family="sans-serif" font-size="22">Donghua Populer</text></svg>`
   );
 
-interface PosterTile {
-  id: string;
-  label: string;
-  row: 0 | 1;
-  col: 0 | 1 | 2 | 3 | 4;
-}
-
-const POSTER_TILES: PosterTile[] = [
-  { id: "tales-of-herding-gods", label: "Donghua Populer", row: 0, col: 0 },
-  { id: "renegade-immortal", label: "Donghua Populer", row: 0, col: 1 },
-  { id: "swallowed-star", label: "Donghua Populer", row: 0, col: 2 },
-  { id: "soul-land-2", label: "Donghua Populer", row: 0, col: 3 },
-  { id: "throne-of-seal", label: "Donghua Populer", row: 0, col: 4 },
-  { id: "battle-through-the-heavens", label: "Donghua Populer", row: 1, col: 0 },
-  { id: "beyond-times-gaze", label: "Donghua Populer", row: 1, col: 1 },
-  { id: "tomb-of-fallen-gods", label: "Donghua Populer", row: 1, col: 2 },
-  { id: "one-slash-to-the-heavens", label: "Donghua Populer", row: 1, col: 3 },
-  { id: "way-of-choices", label: "Donghua Populer", row: 1, col: 4 },
-];
-
 export function PopularPosterGrid() {
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [highlighted, setHighlighted] = useState(false);
   const [useFallback, setUseFallback] = useState(false);
 
-  const proxiedUrl = `/api/image-proxy?url=${encodeURIComponent(COLLAGE_IMAGE_URL)}`;
-  const activeImageSrc = useFallback ? FALLBACK_POSTER_IMAGE : proxiedUrl;
+  const proxiedUrl = `/api/image-proxy?url=${encodeURIComponent(POSTER_IMAGE_URL)}`;
+  const activeSrc = useFallback ? FALLBACK_POSTER_IMAGE : proxiedUrl;
 
   return (
     <section aria-label="Donghua Populer" className="space-y-3">
@@ -47,70 +27,50 @@ export function PopularPosterGrid() {
         </h2>
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3 sm:gap-3.5">
-        {POSTER_TILES.map((tile) => {
-          const isActive = selectedId === tile.id;
-          const posX = `${(tile.col / 4) * 100}%`;
-          const posY = tile.row === 0 ? "0%" : "100%";
+      <div
+        onClick={() => setHighlighted((prev) => !prev)}
+        className={`group relative w-full overflow-hidden rounded-2xl border bg-[#18181B] select-none transition-all duration-300 ${
+          highlighted
+            ? "border-violet-500/70 shadow-[0_0_28px_rgba(124,58,237,0.28)]"
+            : "border-white/10 shadow-[0_10px_28px_rgba(0,0,0,0.45)] hover:border-violet-500/45"
+        }`}
+      >
+        {/* Poster utuh tanpa dipisah */}
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={activeSrc}
+          alt="Donghua Populer"
+          onError={() => {
+            if (!useFallback) setUseFallback(true);
+          }}
+          className="block w-full h-auto object-cover"
+        />
 
-          return (
-            <div
-              key={tile.id}
-              onClick={() =>
-                setSelectedId((prev) => (prev === tile.id ? null : tile.id))
-              }
-              className={`group relative aspect-[3/4] w-full overflow-hidden rounded-xl border bg-[#18181B] select-none transition-all duration-300 ${
-                isActive
-                  ? "border-violet-500 shadow-[0_0_24px_rgba(124,58,237,0.35)] -translate-y-0.5"
-                  : "border-white/10 hover:border-violet-500/50 hover:shadow-[0_8px_24px_rgba(0,0,0,0.45)] hover:-translate-y-0.5"
-              }`}
-            >
-              {/* Elemen tersembunyi untuk memicu fallback jika gambar gagal dimuat */}
-              {!useFallback && (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={proxiedUrl}
-                  alt={tile.label}
-                  onError={() => setUseFallback(true)}
-                  className="hidden"
-                />
-              )}
+        {/* Efek gradasi lembut di sisi kiri, kanan, dan bawah */}
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#09090B]/55 via-transparent to-[#09090B]/55" />
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#09090B]/70 via-transparent to-black/25" />
 
-              {/* Potongan poster dari gambar kolase */}
-              <div
-                role="img"
-                aria-label={tile.label}
-                style={{
-                  backgroundImage: `url("${activeImageSrc}")`,
-                  backgroundSize: useFallback ? "cover" : "500% 200%",
-                  backgroundPosition: useFallback ? "center" : `${posX} ${posY}`,
-                  backgroundRepeat: "no-repeat",
-                }}
-                className="h-full w-full transition-transform duration-500 ease-out group-hover:scale-105 group-active:scale-100"
-              />
+        {/* Efek glow tipis di sisi tepi dalam */}
+        <div
+          className={`pointer-events-none absolute inset-0 rounded-2xl ring-1 ring-inset transition-all duration-300 ${
+            highlighted
+              ? "ring-violet-400/50 shadow-[inset_0_0_24px_rgba(139,92,246,0.25)]"
+              : "ring-white/10 group-hover:ring-violet-400/35 group-hover:shadow-[inset_0_0_18px_rgba(124,58,237,0.16)]"
+          }`}
+        />
 
-              {/* Gradasi & kilau halus saat di-hover / dipilih */}
-              <div
-                className={`pointer-events-none absolute inset-0 transition-opacity duration-300 bg-gradient-to-t from-black/75 via-transparent to-black/35 ${
-                  isActive ? "opacity-100" : "opacity-80 group-hover:opacity-100"
-                }`}
-              />
-
-              {/* Badge Donghua Populer */}
-              <div className="pointer-events-none absolute left-2 top-2 z-10">
-                <span
-                  className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-bold tracking-wide backdrop-blur-md transition-colors duration-300 ${
-                    isActive
-                      ? "border-violet-400/70 bg-violet-600/90 text-white"
-                      : "border-violet-500/30 bg-zinc-950/75 text-violet-200 group-hover:border-violet-400/60 group-hover:bg-violet-600/85 group-hover:text-white"
-                  }`}
-                >
-                  {tile.label}
-                </span>
-              </div>
-            </div>
-          );
-        })}
+        {/* Label tulisan Donghua Populer */}
+        <div className="pointer-events-none absolute left-3 top-3 z-10">
+          <span
+            className={`inline-flex items-center rounded-lg border px-2.5 py-1 text-[11px] font-bold tracking-wide backdrop-blur-md transition-colors duration-300 ${
+              highlighted
+                ? "border-violet-400/70 bg-violet-600/90 text-white"
+                : "border-violet-500/35 bg-zinc-950/75 text-violet-200 group-hover:border-violet-400/60 group-hover:bg-violet-600/85 group-hover:text-white"
+            }`}
+          >
+            Donghua Populer
+          </span>
+        </div>
       </div>
     </section>
   );
