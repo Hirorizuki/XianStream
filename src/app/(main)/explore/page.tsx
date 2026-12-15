@@ -4,7 +4,7 @@ import { Search, Calendar, Flame, TrendingUp, Film, CheckCircle2 } from "lucide-
 import { scraperManager } from "@/scrapers";
 import { ScrapedCatalogItem, ScrapedScheduleGroup } from "@/scrapers/types";
 import { prisma } from "@/lib/prisma";
-import { DonghuaCard } from "@/components/donghua/DonghuaCard";
+import { DonghuaCard, DonghuaCardItem } from "@/components/donghua/DonghuaCard";
 
 export const revalidate = 600;
 
@@ -223,18 +223,16 @@ export default async function ExplorePage({ searchParams }: ExplorePageProps) {
 
           {items.length > 0 ? (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3.5 sm:gap-4">
-              {items.map((item: ScrapedCatalogItem, idx: number) => (
-                <DonghuaCard
-                  key={`${item.slug}-${idx}`}
-                  item={{
-                    ...item,
-                    status:
-                      tab === "completed" || tab === "movie"
-                        ? "Completed"
-                        : undefined,
-                  }}
-                />
-              ))}
+              {items.map((item: ScrapedCatalogItem, idx: number) => {
+                const cardItem: DonghuaCardItem = {
+                  ...item,
+                  status:
+                    tab === "completed" || tab === "movie"
+                      ? "Completed"
+                      : undefined,
+                };
+                return <DonghuaCard key={`${item.slug}-${idx}`} item={cardItem} />;
+              })}
             </div>
           ) : (
             <div className="rounded-2xl border border-white/10 bg-[#18181B] p-12 text-center space-y-2">
