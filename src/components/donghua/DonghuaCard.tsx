@@ -8,13 +8,26 @@ interface DonghuaCardProps {
   rank?: number;
 }
 
-function parseCardMeta(item: ScrapedCatalogItem) {
+type ExtendedCatalogItem = ScrapedCatalogItem & {
+  episodeNumber?: string | number | null;
+  latestEpisode?: string | number | null;
+  status?: string | null;
+};
+
+function parseCardMeta(item: ExtendedCatalogItem) {
   const rawBadge = (item.epBadge || "").trim();
   const isStatusText = /^(ongoing|completed|upcoming|hiatus|tamat)$/i.test(rawBadge);
 
-  // 1. Teks untuk Badge Ungu (khusus Episode)
+  // 1. Prioritaskan episodeNumber / latestEpisode untuk Badge Ungu
+  const directEp = item.episodeNumber ?? item.latestEpisode;
   let episodeBadge: string | null = null;
-  if (rawBadge && !isStatusText) {
+
+  if (directEp !== undefined && directEp !== null && String(directEp).trim() !== "") {
+    const epStr = String(directEp).trim();
+    episodeBadge = /^ep(isode)?\b/i.test(epStr)
+      ? epStr.replace(/^ep(isode)?\.?\s*/i, "Episode ")
+      : `Episode ${epStr}`;
+  } else if (rawBadge && !isStatusText) {
     if (/^ep(isode)?\b/i.test(rawBadge)) {
       episodeBadge = rawBadge.replace(/^ep(isode)?\.?\s*/i, "Episode ");
     } else if (/^\d+/.test(rawBadge)) {
@@ -24,10 +37,8 @@ function parseCardMeta(item: ScrapedCatalogItem) {
     }
   }
 
-  // 2. Teks untuk Bawah Judul (khusus Status seperti Ongoing / Completed)
-  const rawStatus =
-    (item as ScrapedCatalogItem & { status?: string }).status?.trim() ||
-    (isStatusText ? rawBadge : "");
+  // 2. Teks Bawah Judul khusus Status (Ongoing / Completed)
+  const rawStatus = item.status?.trim() || (isStatusText ? rawBadge : "");
   const statusLabel = rawStatus
     ? rawStatus.charAt(0).toUpperCase() + rawStatus.slice(1).toLowerCase()
     : "Ongoing";
@@ -40,7 +51,7 @@ export function DonghuaCard({ item, rank }: DonghuaCardProps) {
     ? `/api/image-proxy?url=${encodeURIComponent(item.cover)}`
     : "/images/placeholder-poster.webp";
 
-  const { episodeBadge, statusLabel } = parseCardMeta(item);
+  const { episodeBadge, statusLabel } = parseCardMeta(item as ExtendedCatalogItem);
 
   return (
     <Link
@@ -74,7 +85,7 @@ export function DonghuaCard({ item, rank }: DonghuaCardProps) {
           </span>
         )}
 
-        {/* Episode Badge Ungu (Hanya muncul jika ada nomor/info episode) */}
+        {/* Episode Badge Ungu */}
         {episodeBadge && (
           <span className="absolute bottom-2.5 left-2.5 rounded-md bg-violet-600/90 px-2 py-0.5 text-[11px] font-bold text-white shadow">
             {episodeBadge}
