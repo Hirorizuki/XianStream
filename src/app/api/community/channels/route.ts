@@ -30,25 +30,19 @@ const DEFAULT_CHANNELS = [
 ];
 
 export async function GET() {
-  let channels = await prisma.chatChannel.findMany({
-    orderBy: { order: "asc" },
-  });
+  let [channels, lockSetting, imageSetting] = await Promise.all([
+    prisma.chatChannel.findMany({ orderBy: { order: "asc" } }),
+    prisma.siteSetting.findUnique({ where: { key: "community_locked" } }),
+    prisma.siteSetting.findUnique({ where: { key: "community_allow_images" } }),
+  ]);
 
-  // Auto-seed channel bawaan jika tabel ChatChannel di database masih kosong
   if (channels.length === 0) {
     await prisma.chatChannel.createMany({
       data: DEFAULT_CHANNELS,
       skipDuplicates: true,
     });
-    channels = await prisma.chatChannel.findMany({
-      orderBy: { order: "asc" },
-    });
+    channels = await prisma.chatChannel.findMany({ orderBy: { order: "asc" } });
   }
-
-  const [lockSetting, imageSetting] = await Promise.all([
-    prisma.siteSetting.findUnique({ where: { key: "community_locked" } }),
-    prisma.siteSetting.findUnique({ where: { key: "community_allow_images" } }),
-  ]);
 
   return NextResponse.json({
     success: true,
