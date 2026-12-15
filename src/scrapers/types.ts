@@ -7,6 +7,7 @@ export interface ScrapedCatalogItem {
   cover: string;
   type: string;
   epBadge: string;
+  subtitle?: string;
   source: string;
 }
 
@@ -16,7 +17,26 @@ export interface ScrapedEpisodeItem {
   slug: string;
   title: string;
   date: string;
+  subtitle?: string;
   url: string;
+}
+
+export interface ScrapedDonghuaMetadata {
+  status: string | null;
+  type: string | null;
+  season: string | null;
+  released: string | null;
+  year: string | null;
+  totalEpisodes: string | null;
+  duration: string | null;
+  studio: string | null;
+  network: string | null;
+  country: string | null;
+  author: string | null;
+  director: string | null;
+  fansub: string | null;
+  genres: string[];
+  raw: Record<string, string>;
 }
 
 export interface ScrapedDonghuaDetail {
@@ -28,8 +48,10 @@ export interface ScrapedDonghuaDetail {
   cover: string;
   rating: number;
   info: Record<string, string>;
+  metadata?: ScrapedDonghuaMetadata;
   genres: string[];
   synopsis: string;
+  updated?: string | null;
   episodes: ScrapedEpisodeItem[];
 }
 
