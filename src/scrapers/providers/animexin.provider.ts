@@ -19,19 +19,24 @@ function splitTitleAndEpisode(rawTitle: string, rawEpBadge: string, href: string
   let title = rawTitle;
   let epBadge = rawEpBadge;
 
-  // 1. Cek pola "Judul Donghua Episode 46 [254] Indonesia, English Sub"
-  const epMatch = title.match(/\bEpisode\s+(\d+(?:\.\d+)?(?:\s*\[\d+\])?)/i);
+  // 1. Cek pola "Judul Donghua Episode 46 [254]" atau "Judul Donghua Ep 204 [127]"
+  const epMatch = title.match(/\bEp(?:isode)?\.?\s+(\d+(?:\.\d+)?(?:\s*\[\d+\])?)/i);
   if (epMatch) {
-    if (!epBadge) {
+    if (!epBadge || /^(ongoing|completed)$/i.test(epBadge)) {
       epBadge = `Episode ${epMatch[1].trim()}`;
     }
     title = title.slice(0, epMatch.index).trim();
-  } else if (!epBadge) {
-    // 2. Fallback ambil nomor episode dari URL (-episode-46-)
-    const urlEpMatch = href.match(/-episode-(\d+(?:-\d+)?)/i);
+  } else if (!epBadge || /^(ongoing|completed)$/i.test(epBadge)) {
+    // 2. Fallback ambil nomor episode dari URL (-episode-204- atau -ep-204-)
+    const urlEpMatch = href.match(/-ep(?:isode)?-(\d+(?:-\d+)?)/i);
     if (urlEpMatch) {
       epBadge = `Episode ${urlEpMatch[1].replace("-", ".")}`;
     }
+  }
+
+  // Rapikan jika epBadge dari .epx masih memakai "Ep 204"
+  if (epBadge && /^ep\.?\s+\d+/i.test(epBadge)) {
+    epBadge = epBadge.replace(/^ep\.?\s+/i, "Episode ");
   }
 
   // Bersihkan embel-embel subtitle jika masih tersisa di judul
@@ -91,7 +96,7 @@ export const animexinProvider: DonghuaScraperProvider = {
 
       // Arahkan URL episode ke halaman seri (/anime/slug/) agar klik kartu membuka detail seri
       let seriesUrl = href;
-      const epSlugMatch = href.match(/\/([^/]+?)-episode-\d+[^/]*\/?$/i);
+      const epSlugMatch = href.match(/\/([^/]+?)-ep(?:isode)?-\d+[^/]*\/?$/i);
       if (epSlugMatch) {
         seriesUrl = `${base}/anime/${epSlugMatch[1]}/`;
       }
@@ -243,9 +248,9 @@ export const animexinProvider: DonghuaScraperProvider = {
       const rawNum = cleanText($(el).find(".epl-num").text());
       const epTitle = cleanText($(el).find(".epl-title").text());
 
-      // Di AnimeXin, .epl-num berisi ID post internal (misal 11690), sedangkan nomor episode asli ada di .epl-title ("... Episode 116 [90] ...")
-      const titleEpMatch = epTitle.match(/\bEpisode\s+(\d+(?:\.\d+)?)/i);
-      const urlEpMatch = epUrl.match(/-episode-(\d+(?:-\d+)?)/i);
+      // Di AnimeXin, .epl-num berisi ID post internal, sedangkan nomor episode asli ada di .epl-title
+      const titleEpMatch = epTitle.match(/\bEp(?:isode)?\.?\s+(\d+(?:\.\d+)?)/i);
+      const urlEpMatch = epUrl.match(/-ep(?:isode)?-(\d+(?:-\d+)?)/i);
       const fallbackNumMatch = rawNum.match(/\d+(?:\.\d+)?/);
 
       const epNumStr = titleEpMatch
