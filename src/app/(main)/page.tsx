@@ -1,12 +1,12 @@
 import React from "react";
 import Link from "next/link";
-import { Flame, TrendingUp, ChevronRight, MessageSquare } from "lucide-react";
+import { Flame, TrendingUp, Film, ChevronRight, MessageSquare } from "lucide-react";
 import { scraperManager } from "@/scrapers";
 import { prisma } from "@/lib/prisma";
 import { HeroSlider } from "@/components/donghua/HeroSlider";
 import { DonghuaCard } from "@/components/donghua/DonghuaCard";
 
-export const revalidate = 600; // Revalidate katalog setiap 10 menit di Vercel
+export const revalidate = 600;
 
 const QUICK_GENRES = [
   "Cultivation",
@@ -20,22 +20,28 @@ const QUICK_GENRES = [
 ];
 
 export default async function HomePage() {
-  const [ongoingList, popularList] = await Promise.all([
+  const [ongoingList, popularList, movieList] = await Promise.all([
     scraperManager.getCatalog("ongoing", 1),
     scraperManager.getCatalog("popular", 1),
+    scraperManager.getCatalog("movie", 1).catch(() => []),
   ]);
 
-  // Auto-learn mapping slug <-> sourceUrl agar halaman detail langsung mengenali URL sumber
-  const combined = [...ongoingList, ...popularList];
+  const combined = [...ongoingList, ...popularList, ...movieList];
   if (combined.length > 0) {
     await Promise.allSettled(
-      combined.slice(0, 24).map((item) =>
-        prisma.donghua.upsert({
+      combined.slice(0, 36).map((item) => {
+        const isMovie =
+          /^movie$/i.test(item.type || "") ||
+          /^movie$/i.test(item.epBadge || "") ||
+          /\bmovie\b/i.test(item.title);
+
+        return prisma.donghua.upsert({
           where: { slug: item.slug },
           update: {
             sourceUrl: item.url,
             sourceName: item.source,
             posterUrl: item.cover || undefined,
+            ...(isMovie ? { type: "Movie" } : {}),
           },
           create: {
             slug: item.slug,
@@ -43,10 +49,10 @@ export default async function HomePage() {
             sourceUrl: item.url,
             sourceName: item.source,
             posterUrl: item.cover || null,
-            type: item.type || "ONA",
+            type: isMovie ? "Movie" : item.type || "ONA",
           },
-        })
-      )
+        });
+      })
     );
   }
 
@@ -72,7 +78,7 @@ export default async function HomePage() {
         </div>
       </section>
 
-      {/* Banner Ajakan Komunitas Discord */}
+      {/* Banner Ajakan Komunitas */}
       <section className="mx-auto max-w-7xl px-4 sm:px-6">
         <Link
           href="/community"
@@ -152,6 +158,32 @@ export default async function HomePage() {
           </div>
         )}
       </section>
+
+      {/* Donghua Movie */}
+      {movieList.length > 0 && (
+        <section className="mx-auto max-w-7xl px-4 sm:px-6 space-y-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Film className="h-5 w-5 text-amber-400" />
+              <h2 className="text-base sm:text-lg font-bold text-white">
+                Donghua Movie
+              </h2>
+            </div>
+            <Link
+              href="/explore?tab=movie"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-amber-400 hover:text-amber-300"
+            >
+              Lihat Semua <ChevronRight className="h-4 w-4" />
+            </Link>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3.5 sm:gap-4">
+            {movieList.slice(0, 6).map((item) => (
+              <DonghuaCard key={item.slug} item={item} />
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   );
 }
