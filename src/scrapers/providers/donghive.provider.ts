@@ -176,54 +176,81 @@ function toSeriesUrl(href: string, base: string): string {
   return href;
 }
 
-function parseCards(
+function parseCardsFromContainer(
   $: cheerio.CheerioAPI,
+  container: CheerioSelection,
   origin: string,
-  selector = ".listupd .bsx, .listupd .bs, .listupd article, .listupd .bsu",
   defaultType = "ONA"
 ): ScrapedCatalogItem[] {
   const results: ScrapedCatalogItem[] = [];
   const seen = new Set<string>();
 
-  $(selector).each((_, element) => {
-    const card = $(element);
-    const anchor = card.is("a") ? card : card.find("a[href]").first();
-    const rawHref = normalizeUrl(anchor.attr("href"), origin);
+  container
+    .find(".bsx, .bs, article, .bsu")
+    .not("#sidebar *, .sidebar *")
+    .each((_, element) => {
+      const card = $(element);
+      const anchor = card.is("a") ? card : card.find("a[href]").first();
+      const rawHref = normalizeUrl(anchor.attr("href"), origin);
 
-    if (!rawHref) return;
+      if (!rawHref) return;
 
-    const rawTitle = cleanText(
-      anchor.attr("title") ||
-        card.find(".tt h2, .tt, h2, h3").first().clone().children().remove().end().text() ||
-        card.find(".tt h2, .tt, h2, h3").first().text()
-    );
+      const rawTitle = cleanText(
+        anchor.attr("title") ||
+          card.find(".tt h2, .tt, h2, h3").first().clone().children().remove().end().text() ||
+          card.find(".tt h2, .tt, h2, h3").first().text()
+      );
 
-    if (!rawTitle) return;
+      if (!rawTitle) return;
 
-    const rawType = cleanText(card.find(".typez").text()) || defaultType;
-    const rawEpBadge = cleanText(card.find(".epx").text());
-    const subtitle = cleanText(card.find(".sb").text());
+      const rawType = cleanText(card.find(".typez").text()) || defaultType;
+      const rawEpBadge = cleanText(card.find(".epx").text());
+      const subtitle = cleanText(card.find(".sb").text());
 
-    const { title, epBadge } = splitTitleAndEpisode(rawTitle, rawEpBadge, rawHref, rawType);
-    const isMovie = isMovieContent(rawTitle, rawHref, rawType) || /^movie$/i.test(epBadge);
+      const { title, epBadge } = splitTitleAndEpisode(rawTitle, rawEpBadge, rawHref, rawType);
+      const isMovie = isMovieContent(rawTitle, rawHref, rawType) || /^movie$/i.test(epBadge);
 
-    const seriesUrl = toSeriesUrl(rawHref, origin);
-    if (seen.has(seriesUrl)) return;
-    seen.add(seriesUrl);
+      const seriesUrl = toSeriesUrl(rawHref, origin);
+      if (seen.has(seriesUrl)) return;
+      seen.add(seriesUrl);
 
-    results.push({
-      title: title || rawTitle,
-      slug: generateSlug(title || rawTitle),
-      url: seriesUrl,
-      cover: getImageUrl($, card, origin),
-      type: isMovie ? "Movie" : rawType,
-      epBadge: isMovie ? "Movie" : epBadge,
-      subtitle,
-      source: "Donghive",
+      results.push({
+        title: title || rawTitle,
+        slug: generateSlug(title || rawTitle),
+        url: seriesUrl,
+        cover: getImageUrl($, card, origin),
+        type: isMovie ? "Movie" : rawType,
+        epBadge: isMovie ? "Movie" : epBadge,
+        subtitle,
+        source: "Donghive",
+      });
     });
-  });
 
   return results;
+}
+
+function parseCards(
+  $: cheerio.CheerioAPI,
+  origin: string,
+  selector = ".postbody .listupd, .listupd",
+  defaultType = "ONA",
+  pickPaginatedContainer = false
+): ScrapedCatalogItem[] {
+  const containers = $(selector).not("#sidebar, .sidebar, #sidebar *, .sidebar *");
+
+  if (pickPaginatedContainer && containers.length > 1) {
+    // Cari kontainer .listupd yang diikuti pagination (.hpage / .pagination), atau ambil yang terakhir di .postbody
+    const paginatedBlock = containers
+      .filter((_, el) => $(el).siblings(".hpage, .pagination").length > 0)
+      .first();
+
+    const targetContainer =
+      paginatedBlock.length > 0 ? paginatedBlock : containers.last();
+
+    return parseCardsFromContainer($, targetContainer, origin, defaultType);
+  }
+
+  return parseCardsFromContainer($, containers, origin, defaultType);
 }
 
 function extractMetadata($: cheerio.CheerioAPI): Record<string, string> {
@@ -376,7 +403,7 @@ export async function getLatest(page = 1): Promise<{
 
   return {
     page: safePage,
-    results: parseCards($, base),
+    results: parseCards($, base, ".postbody .listupd, .listupd", "ONA", true),
     hasNext: $("a.next, .hpage a.r").length > 0,
   };
 }
@@ -441,7 +468,7 @@ export async function getGenre(
   return {
     genre: cleanSlug,
     page: safePage,
-    results: parseCards($, base),
+    results: parseCards($, base, ".postbody .listupd, .listupd", "ONA", true),
   };
 }
 
@@ -455,31 +482,41 @@ export const donghiveProvider: DonghuaScraperProvider = {
   async getCatalog(mode: CatalogMode, page = 1): Promise<ScrapedCatalogItem[]> {
     const base = getBaseUrl();
     const safePage = Math.max(1, Number(page) || 1);
-    const params = new URLSearchParams();
 
+    let targetUrl = "";
     if (mode === "popular") {
-      params.set("order", "popular");
+      targetUrl =
+        safePage > 1
+          ? `${base}/anime/page/${safePage}/?order=popular`
+          : `${base}/anime/?order=popular`;
     } else if (mode === "movie") {
-      params.set("type", "movie");
-      params.set("order", "update");
+      targetUrl =
+        safePage > 1
+          ? `${base}/anime/page/${safePage}/?type=movie&order=update`
+          : `${base}/anime/?type=movie&order=update`;
     } else if (mode === "completed") {
-      params.set("status", "completed");
-      params.set("order", "update");
+      targetUrl =
+        safePage > 1
+          ? `${base}/anime/page/${safePage}/?status=completed&order=update`
+          : `${base}/anime/?status=completed&order=update`;
     } else {
-      params.set("status", "ongoing");
-      params.set("order", "update");
+      // Rilisan episode baru (ongoing / latest updates) menggunakan arsip halaman utama
+      targetUrl =
+        safePage > 1
+          ? `${base}/page/${safePage}/`
+          : `${base}/`;
     }
 
-    const path = safePage > 1 ? `/anime/page/${safePage}/` : `/anime/`;
-    const html = await fetchHtml(`${base}${path}?${params.toString()}`, 900);
+    const html = await fetchHtml(targetUrl, 600);
     const $ = cheerio.load(html);
 
     const defaultType = mode === "movie" ? "Movie" : "ONA";
     const items = parseCards(
       $,
       base,
-      ".listupd .bsx, .listupd .bs, .listupd article, .listupd .bsu",
-      defaultType
+      ".postbody .listupd, .listupd",
+      defaultType,
+      true
     );
 
     if (mode === "completed") {
@@ -502,7 +539,7 @@ export const donghiveProvider: DonghuaScraperProvider = {
     const html = await fetchHtml(`${base}/?s=${encodeURIComponent(cleanQuery)}`, 600);
     const $ = cheerio.load(html);
 
-    return parseCards($, base, ".listupd .bsx, .listupd .bs, .bsx");
+    return parseCards($, base, ".postbody .listupd, .listupd", "ONA", false);
   },
 
   async getSchedule(): Promise<ScrapedScheduleGroup[]> {
