@@ -24,21 +24,28 @@ export const animexinProvider: DonghuaScraperProvider = {
 
   async getCatalog(mode: "ongoing" | "popular", page = 1): Promise<ScrapedCatalogItem[]> {
     const base = getBaseUrl();
+    // Halaman utama (/) & /page/X/ memuat label episode terbaru (.epx = "Ep 46 [254]", "Ep 171", dst.)
     const path =
       mode === "popular"
         ? page > 1
           ? `/anime/page/${page}/?order=popular`
           : `/anime/?order=popular`
         : page > 1
-        ? `/anime/page/${page}/?status=ongoing&order=update`
-        : `/anime/?status=ongoing&order=update`;
+        ? `/page/${page}/`
+        : `/`;
 
     const html = await fetchHtml(`${base}${path}`, 900);
     const $ = cheerio.load(html);
     const list: ScrapedCatalogItem[] = [];
     const seen = new Set<string>();
 
-    $(".listupd .bs .bsx a").each((_, el) => {
+    // Pada beranda (/), blok kedua (.bixbox) berisi "Latest Release" dengan nomor episode lengkap
+    const container =
+      mode === "ongoing" && $(".listupd").length > 1
+        ? $(".listupd").eq(1)
+        : $(".listupd").first();
+
+    container.find(".bs .bsx a").each((_, el) => {
       const href = normalizeUrl($(el).attr("href"), base);
       if (!href || seen.has(href)) return;
       seen.add(href);
@@ -54,11 +61,18 @@ export const animexinProvider: DonghuaScraperProvider = {
       const type = cleanText($(el).find(".typez").text()) || "ONA";
       const epBadge = cleanText($(el).find(".epx").text());
 
+      // Ubah URL episode (/judul-episode-171-subtitle-indonesia/) menjadi URL seri (/anime/judul/) jika perlu
+      let seriesUrl = href;
+      const epSlugMatch = href.match(/\/([^/]+?)-episode-\d+[^/]*\/?$/i);
+      if (epSlugMatch) {
+        seriesUrl = `${base}/anime/${epSlugMatch[1]}/`;
+      }
+
       if (title) {
         list.push({
           title,
           slug: generateSlug(title),
-          url: href,
+          url: seriesUrl,
           cover,
           type,
           epBadge,
