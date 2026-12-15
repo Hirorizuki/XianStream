@@ -26,7 +26,7 @@ function normalizeSeriesSourceUrl(url: string): string {
       return `${parsed.origin}/anime/${cleanSlug}/`;
     }
   } catch {
-    // abaikan
+    // abaikan jika URL tidak valid
   }
   return url;
 }
@@ -55,16 +55,26 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
 
     if (!matched) notFound();
 
+    const isMatchedMovie =
+      /^movie$/i.test(matched.type || "") ||
+      /^movie$/i.test(matched.epBadge || "") ||
+      /\bmovie\b/i.test(matched.title);
+
     donghua = await prisma.donghua.upsert({
       where: { slug },
-      update: { sourceUrl: matched.url, sourceName: matched.source },
+      update: {
+        sourceUrl: matched.url,
+        sourceName: matched.source,
+        ...(isMatchedMovie ? { type: "Movie", status: "COMPLETED" } : {}),
+      },
       create: {
         slug,
         title: matched.title,
         sourceUrl: matched.url,
         sourceName: matched.source,
         posterUrl: matched.cover || null,
-        type: matched.type || "ONA",
+        type: isMatchedMovie ? "Movie" : matched.type || "ONA",
+        status: isMatchedMovie ? "COMPLETED" : "ONGOING",
       },
       include: {
         episodes: { orderBy: { episodeNumber: "desc" } },
@@ -102,40 +112,44 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
 
   if (shouldRefresh && fixedSourceUrl) {
     try {
-      let activeSourceUrl = fixedSourceUrl;
-      let detail = null;
+      const refreshTask = async () => {
+        let activeSourceUrl = fixedSourceUrl;
+        let detail = null;
 
-      try {
-        detail = await scraperManager.getDetail(activeSourceUrl);
-      } catch {
-        detail = null;
-      }
+        try {
+          detail = await scraperManager.getDetail(activeSourceUrl);
+        } catch {
+          detail = null;
+        }
 
-      // PENTING: Jika halaman tebakan /anime/slug/ error ATAU hasilnya 0 episode,
-      // cari langsung lewat search AnimeXin (yang mengembalikan link post episode terbaru)
-      if (!detail || detail.episodes.length === 0) {
-        const cleanKeyword = donghua.title
-          .replace(/\b(Indonesia|English|Sub|Subtitle).*$/i, "")
-          .trim();
-        const fallbackHits = await scraperManager.search(cleanKeyword);
-        const found =
-          fallbackHits.find((item) => item.slug === donghua!.slug) ||
-          fallbackHits[0];
+        // Jika halaman tebakan /anime/slug/ error ATAU hasilnya 0 episode,
+        // cari langsung lewat search AnimeXin untuk mengambil link post episode terbaru
+        if (!detail || detail.episodes.length === 0) {
+          const cleanKeyword = donghua!.title
+            .replace(/\b(Indonesia|English|Sub|Subtitle).*$/i, "")
+            .trim();
+          const fallbackHits = await scraperManager.search(cleanKeyword).catch(() => []);
+          const found =
+            fallbackHits.find((item) => item.slug === donghua!.slug) ||
+            fallbackHits[0];
 
-        if (found?.url) {
-          activeSourceUrl = found.url;
-          const retryDetail = await scraperManager.getDetail(activeSourceUrl);
-          if (retryDetail && retryDetail.episodes.length > 0) {
-            detail = retryDetail;
-            activeSourceUrl = retryDetail.url || activeSourceUrl;
+          if (found?.url && found.url !== activeSourceUrl) {
+            activeSourceUrl = found.url;
+            const retryDetail = await scraperManager
+              .getDetail(activeSourceUrl)
+              .catch(() => null);
+            if (retryDetail && retryDetail.episodes.length > 0) {
+              detail = retryDetail;
+              activeSourceUrl = retryDetail.url || activeSourceUrl;
+            }
           }
         }
-      }
 
-      if (detail) {
-        const anilist = donghua.anilistId
+        if (!detail) return;
+
+        const anilist = donghua!.anilistId
           ? null
-          : await enrichWithAniList(detail.title || donghua.title).catch(() => null);
+          : await enrichWithAniList(detail.title || donghua!.title).catch(() => null);
 
         // Normalisasi jika Movie / Single Video hanya 1 episode tapi angkanya ratusan/tahun
         const normalizedEpisodes =
@@ -149,87 +163,14 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
                   num: "1",
                   episodeNumber: 1,
                   slug: "episode-1",
-                  title: `${detail.title || donghua.title} (Movie)`,
-                },
-              ]
-            : detail.episodes;
-
-        // Jika sebelumnya ada episode corrupt, bersihkan dulu sebelum sync ulang
-        if (hasCorruptData && normalizedEpisodes.length > 0) {
-          await prisma.episode.deleteMany({
-            where: { donghuaId: donghua.id },
-          });
-        }
-
-        // Gunakan createMany (1 query cepat) untuk episode baru + update episode terbaru saja
-        if (normalizedEpisodes.length > 0) {
-          await prisma.episode.createMany({
-            data: normalizedEpisodes.map((ep) => ({
-              donghuaId: donghua!.id,
-              episodeNumber: ep.episodeNumber,
-              slug: ep.slug,
-              title: ep.title,
-              sourceUrl: ep.url,
-              releaseDateText: ep.date || null,
-            })),
-            skipDuplicates: true,
-          });
-
-          // Pastikan episode terbaru memiliki sourceUrl paling mutakhir
-          const newest = normalizedEpisodes[0];
-          if (newest) {
-            await prisma.episode
-              .update({
-                where: {
-                  donghuaId_slug: {
-                    donghuaId: donghua.id,
-                    slug: newest.slug,
-                  },
-                },
-                data: {
-                  title: newest.title,
-                  sourceUrl: newest.url,
-                  releaseDateText: newest.date || undefined,
-                },
-              })
-              .catch(() => null);
-          }
-        }
-
-        donghua = await prisma.donghua.update({
-          where: { id: donghua.id },
-          data: {
-            sourceUrl: activeSourceUrl,
-            title: detail.title || donghua.title,
-            altTitle: detail.altTitle || donghua.altTitle,
-            synopsis: detail.synopsis || donghua.synopsis,
-            posterUrl: detail.cover || anilist?.coverUrl || donghua.posterUrl,
-            bannerUrl: anilist?.bannerUrl || donghua.bannerUrl,
-            anilistId: anilist?.anilistId || donghua.anilistId,
-            studio: anilist?.studio || detail.info["Studio"] || donghua.studio,
-            releaseYear: anilist?.releaseYear || donghua.releaseYear,
-            rating: detail.rating || anilist?.rating || donghua.rating,
-            lastScrapedAt: new Date(),
-          },
-          include: {
-            episodes: { orderBy: { episodeNumber: "desc" } },
-            genres: { include: { genre: true } },
-          },
-        });
-      }
-    } catch (err) {
-      console.warn("[DonghuaDetail] Gagal refresh scrape, menggunakan cache DB:", err);
-    }
-  }
-
-  const safePoster = donghua.posterUrl
-    ? `/api/image-proxy?url=${encodeURIComponent(donghua.posterUrl)}`
+                  title: `${detail.title \vert{}\vert{} donghua!.title} (Movie)`, }, ] : detail.episodes;  if (hasCorruptData && normalizedEpisodes.length > 0) { await prisma.episode .deleteMany({ where: { donghuaId: donghua!.id }, }) .catch(() => null); }  if (normalizedEpisodes.length > 0) { await prisma.episode .createMany({ data: normalizedEpisodes.map((ep) => ({ donghuaId: donghua!.id, episodeNumber: ep.episodeNumber, slug: ep.slug, title: ep.title, sourceUrl: ep.url, releaseDateText: ep.date \vert{}\vert{} null, })), skipDuplicates: true, }) .catch(() => null);  const newest = normalizedEpisodes[0]; if (newest) { await prisma.episode .update({ where: { donghuaId_slug: { donghuaId: donghua!.id, slug: newest.slug, }, }, data: { title: newest.title, sourceUrl: newest.url, releaseDateText: newest.date \vert{}\vert{} undefined, }, }) .catch(() => null); } }  const resolvedType = isMovieRecord \vert{}\vert{} /^movie$/i.test(detail.info?.["Type"] \vert{}\vert{} "") ? "Movie" : detail.info?.["Type"] \vert{}\vert{} donghua!.type;  const rawStatus = detail.info?.["Status"] \vert{}\vert{} ""; const resolvedStatus = isMovieRecord \vert{}\vert{} /completed/i.test(rawStatus) ? "COMPLETED" : /hiatus/i.test(rawStatus) ? "HIATUS" : donghua!.status;  donghua = await prisma.donghua.update({ where: { id: donghua!.id }, data: { sourceUrl: activeSourceUrl, title: detail.title \vert{}\vert{} donghua!.title, altTitle: detail.altTitle \vert{}\vert{} donghua!.altTitle, synopsis: detail.synopsis \vert{}\vert{} donghua!.synopsis, posterUrl: detail.cover \vert{}\vert{} anilist?.coverUrl \vert{}\vert{} donghua!.posterUrl, bannerUrl: anilist?.bannerUrl \vert{}\vert{} donghua!.bannerUrl, anilistId: anilist?.anilistId \vert{}\vert{} donghua!.anilistId, studio: anilist?.studio \vert{}\vert{} detail.info["Studio"] \vert{}\vert{} donghua!.studio, releaseYear: anilist?.releaseYear \vert{}\vert{} donghua!.releaseYear, rating: detail.rating \vert{}\vert{} anilist?.rating \vert{}\vert{} donghua!.rating, type: resolvedType, status: resolvedStatus, lastScrapedAt: new Date(), }, include: { episodes: { orderBy: { episodeNumber: "desc" } }, genres: { include: { genre: true } }, }, }); };  // Batasi maksimal 7 detik agar tidak pernah kena Function Timeout di Vercel await Promise.race([ refreshTask(), new Promise((resolve) => setTimeout(resolve, 7000)), ]); } catch (err) { console.warn("[DonghuaDetail] Gagal refresh scrape, menggunakan cache DB:", err); } }  const safePoster = donghua.posterUrl ? `/api/image-proxy?url=${encodeURIComponent(donghua.posterUrl)}`
     : "/images/placeholder-poster.webp";
 
   const safeBanner = donghua.bannerUrl || safePoster;
 
   const latestEpisode = donghua.episodes[0];
   const firstEpisode = donghua.episodes[donghua.episodes.length - 1];
+  const isMovieDisplay = isMovieRecord || /^movie$/i.test(donghua.type || "");
 
   return (
     <div className="pb-12">
@@ -269,11 +210,23 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
           {/* Metadata & Sinopsis */}
           <div className="flex-1 space-y-4 text-center sm:text-left">
             <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
-              <span className="rounded-md bg-violet-600/20 border border-violet-500/40 px-2.5 py-0.5 text-xs font-bold text-violet-300">
+              <span
+                className={`rounded-md px-2.5 py-0.5 text-xs font-bold border ${
+                  donghua.status === "COMPLETED"
+                    ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
+                    : "bg-violet-600/20 border-violet-500/40 text-violet-300"
+                }`}
+              >
                 {donghua.status}
               </span>
-              <span className="rounded-md bg-white/10 px-2.5 py-0.5 text-xs font-semibold text-zinc-300">
-                {donghua.type}
+              <span
+                className={`rounded-md px-2.5 py-0.5 text-xs font-semibold ${
+                  isMovieDisplay
+                    ? "bg-amber-500/20 border border-amber-400/40 text-amber-300"
+                    : "bg-white/10 text-zinc-300"
+                }`}
+              >
+                {isMovieDisplay ? "Movie" : donghua.type}
               </span>
               {donghua.rating > 0 && (
                 <span className="inline-flex items-center gap-1 rounded-md bg-amber-500/15 border border-amber-500/30 px-2.5 py-0.5 text-xs font-bold text-amber-300">
@@ -306,61 +259,4 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
               )}
               <span className="inline-flex items-center gap-1.5">
                 <Tv className="h-3.5 w-3.5 text-violet-400" />
-                {donghua.episodes.length} Episode
-              </span>
-            </div>
-
-            {/* Action Buttons */}
-            {latestEpisode && (
-              <div className="flex flex-wrap items-center justify-center sm:justify-start gap-3 pt-2">
-                <Link
-                  href={`/watch/${donghua.slug}/${latestEpisode.slug}`}
-                  className="inline-flex items-center gap-2 rounded-full bg-violet-600 px-6 py-2.5 text-sm font-bold text-white shadow-[0_0_20px_rgba(124,58,237,0.45)] hover:bg-violet-500 transition"
-                >
-                  <Play className="h-4 w-4 fill-white" />
-                  Tonton Ep {latestEpisode.episodeNumber}
-                </Link>
-
-                {firstEpisode && firstEpisode.slug !== latestEpisode.slug && (
-                  <Link
-                    href={`/watch/${donghua.slug}/${firstEpisode.slug}`}
-                    className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-[#18181B] px-5 py-2.5 text-sm font-semibold text-zinc-200 hover:border-violet-500/50 transition"
-                  >
-                    Mulai Ep {firstEpisode.episodeNumber}
-                  </Link>
-                )}
-              </div>
-            )}
-
-            {/* Sinopsis */}
-            {donghua.synopsis && (
-              <div className="rounded-2xl border border-white/[0.06] bg-[#18181B]/80 p-4 text-left">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
-                  Sinopsis
-                </h3>
-                <p className="text-xs sm:text-sm leading-relaxed text-zinc-300">
-                  {donghua.synopsis}
-                </p>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Daftar Episode */}
-        <div className="rounded-3xl border border-white/[0.06] bg-[#18181B]/60 p-4 sm:p-6">
-          <EpisodeList
-            donghuaSlug={donghua.slug}
-            episodes={donghua.episodes.map((ep) => ({
-              id: ep.id,
-              num: String(ep.episodeNumber),
-              episodeNumber: ep.episodeNumber,
-              slug: ep.slug,
-              title: ep.title,
-              date: ep.releaseDateText,
-            }))}
-          />
-        </div>
-      </div>
-    </div>
-  );
-}
+                {isMovieDisplay ? "Full Movie" : `${donghua.episodes.length} Episode`} </span> </div>  {/* Action Buttons */} {latestEpisode && ( <div className="flex flex-wrap items-center justify-center sm:justify-start gap-3 pt-2"> <Link href={`/watch/${donghua
