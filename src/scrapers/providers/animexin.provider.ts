@@ -4,6 +4,7 @@ import {
   DonghuaScraperProvider,
   ScrapedCatalogItem,
   ScrapedDonghuaDetail,
+  ScrapedDonghuaMetadata,
   ScrapedDownloadGroup,
   ScrapedEpisodeItem,
   ScrapedEpisodeStream,
@@ -12,8 +13,87 @@ import {
 } from "../types";
 import { cleanText, fetchHtml, generateSlug, normalizeUrl } from "../utils";
 
+const DAYS: Record<string, string> = {
+  monday: "Monday",
+  tuesday: "Tuesday",
+  wednesday: "Wednesday",
+  thursday: "Thursday",
+  friday: "Friday",
+  saturday: "Saturday",
+  sunday: "Sunday",
+};
+
 function getBaseUrl(): string {
-  return (process.env.ANIMEXIN_BASE_URL || "https://animexin.dev").replace(/\/+$/, "");
+  return (process.env.DONGHIVE_BASE_URL || "https://donghive.vip").replace(/\/+$/, "");
+}
+
+// ================================
+// INTERNAL PARSERS & HELPERS
+// ================================
+
+function getImageUrl(
+  $: cheerio.CheerioAPI,
+  element: cheerio.Cheerio<any>,
+  origin: string
+): string {
+  const img = element.find("img").first();
+  return (
+    normalizeUrl(img.attr("data-src"), origin) ||
+    normalizeUrl(img.attr("data-lazy-src"), origin) ||
+    normalizeUrl(img.attr("src"), origin)
+  );
+}
+
+function getTextBySelectors($: cheerio.CheerioAPI, selectors: string[]): string {
+  for (const selector of selectors) {
+    const value = cleanText($(selector).first().text());
+    if (value) return value;
+  }
+  return "";
+}
+
+function getMetaContent($: cheerio.CheerioAPI, selectors: string[]): string {
+  for (const selector of selectors) {
+    const value = cleanText($(selector).first().attr("content"));
+    if (value) return value;
+  }
+  return "";
+}
+
+function extractJsonLd($: cheerio.CheerioAPI): Record<string, unknown>[] {
+  const output: Record<string, unknown>[] = [];
+
+  $('script[type="application/ld+json"]').each((_, element) => {
+    try {
+      const rawJson = $(element).contents().text();
+      if (!rawJson) return;
+      const parsed = JSON.parse(rawJson);
+      if (Array.isArray(parsed)) {
+        output.push(...parsed);
+      } else if (parsed && typeof parsed === "object") {
+        output.push(parsed);
+      }
+    } catch {
+      // Abaikan JSON-LD yang tidak valid
+    }
+  });
+
+  return output;
+}
+
+function getJsonValue(items: Record<string, unknown>[], keys: string[]): string {
+  for (const item of items) {
+    for (const key of keys) {
+      const value = item?.[key];
+      if (typeof value === "string" && cleanText(value)) {
+        return cleanText(value);
+      }
+      if (typeof value === "number") {
+        return String(value);
+      }
+    }
+  }
+  return "";
 }
 
 function isMovieContent(title: string, url: string, type = ""): boolean {
@@ -34,7 +114,6 @@ function splitTitleAndEpisode(
   let epBadge = rawEpBadge;
   const movieFlag = isMovieContent(rawTitle, href, type);
 
-  // 1. Cek pola "Judul Donghua Episode 46 [254]" atau "Judul Donghua Ep 204"
   const epMatch = title.match(/\bEp(?:isode)?\.?\s+(\d+(?:\.\d+)?)/i);
   if (epMatch) {
     if (!epBadge || /^(ongoing|completed)$/i.test(epBadge)) {
@@ -42,7 +121,6 @@ function splitTitleAndEpisode(
     }
     title = title.slice(0, epMatch.index).trim();
   } else {
-    // 2. Cek pola angka sebelum "Indonesia, English Sub" (abaikan angka tahun 2020-2039)
     const numBeforeSub = title.match(
       /\s+(\d+(?:\.\d+)?)(?:\s*\[\d+\])?\s+(?:Indonesia|English|Sub|Subtitle)\b/i
     );
@@ -52,7 +130,6 @@ function splitTitleAndEpisode(
       }
       title = title.slice(0, numBeforeSub.index).trim();
     } else if (!epBadge || /^(ongoing|completed)$/i.test(epBadge)) {
-      // 3. Fallback ambil nomor episode dari URL (-episode-204- atau -ep-204-)
       const urlEpMatch = href.match(/-ep(?:isode)?-(\d+(?:-\d+)?)/i);
       if (urlEpMatch) {
         epBadge = `Episode ${urlEpMatch[1].replace("-", ".")}`;
@@ -62,7 +139,6 @@ function splitTitleAndEpisode(
     }
   }
 
-  // Jika terdeteksi Movie dan badge-nya terbaca ratusan/ribuan (misal tahun 2026), kunci ke Movie
   if (movieFlag) {
     const badgeNum = parseFloat((epBadge.match(/\d+(?:\.\d+)?/) || ["1"])[0]);
     if (badgeNum > 20 || !epBadge) {
@@ -70,7 +146,6 @@ function splitTitleAndEpisode(
     }
   }
 
-  // Rapikan jika epBadge dari .epx masih memakai "Ep 204" atau mengandung [254]
   if (epBadge) {
     epBadge = epBadge
       .replace(/\s*\[\d+\]/g, "")
@@ -78,7 +153,6 @@ function splitTitleAndEpisode(
       .trim();
   }
 
-  // Bersihkan embel-embel subtitle jika masih tersisa di judul
   title = title
     .replace(/\b(Indonesia|English|Sub|Subtitle).*$/i, "")
     .replace(/[-–:|]+$/, "")
@@ -99,141 +173,347 @@ function toSeriesUrl(href: string, base: string): string {
       return `${base}/anime/${cleanSlug}/`;
     }
   } catch {
-    // abaikan jika URL tidak valid
+    // Abaikan jika URL tidak valid
   }
   return href;
 }
 
-export const animexinProvider: DonghuaScraperProvider = {
-  name: "AnimeXin",
+function parseCards(
+  $: cheerio.CheerioAPI,
+  origin: string,
+  selector = ".listupd .bsx, .listupd .bs, .listupd article, .listupd .bsu",
+  defaultType = "ONA"
+): ScrapedCatalogItem[] {
+  const results: ScrapedCatalogItem[] = [];
+  const seen = new Set<string>();
+
+  $(selector).each((_, element) => {
+    const card = $(element);
+    const anchor = card.is("a") ? card : card.find("a[href]").first();
+    const rawHref = normalizeUrl(anchor.attr("href"), origin);
+
+    if (!rawHref) return;
+
+    const rawTitle = cleanText(
+      anchor.attr("title") ||
+        card.find(".tt h2, .tt, h2, h3").first().clone().children().remove().end().text() ||
+        card.find(".tt h2, .tt, h2, h3").first().text()
+    );
+
+    if (!rawTitle) return;
+
+    const rawType = cleanText(card.find(".typez").text()) || defaultType;
+    const rawEpBadge = cleanText(card.find(".epx").text());
+    const subtitle = cleanText(card.find(".sb").text());
+
+    const { title, epBadge } = splitTitleAndEpisode(rawTitle, rawEpBadge, rawHref, rawType);
+    const isMovie = isMovieContent(rawTitle, rawHref, rawType) || /^movie$/i.test(epBadge);
+
+    const seriesUrl = toSeriesUrl(rawHref, origin);
+    if (seen.has(seriesUrl)) return;
+    seen.add(seriesUrl);
+
+    results.push({
+      title: title || rawTitle,
+      slug: generateSlug(title || rawTitle),
+      url: seriesUrl,
+      cover: getImageUrl($, card, origin),
+      type: isMovie ? "Movie" : rawType,
+      epBadge: isMovie ? "Movie" : epBadge,
+      subtitle,
+      source: "Donghive",
+    });
+  });
+
+  return results;
+}
+
+function extractMetadata($: cheerio.CheerioAPI): Record<string, string> {
+  const metadata: Record<string, string> = {};
+  const selectors = [
+    ".infox .spe span",
+    ".info-content .spe span",
+    ".bixbox .spe span",
+    ".spe span",
+  ];
+
+  const elements = $(selectors.join(",")).toArray();
+  const seen = new Set<string>();
+
+  for (const element of elements) {
+    const node = $(element).clone();
+    const label = cleanText(node.find("b, strong, label").first().text())
+      .replace(/[:：]\s*$/, "")
+      .toLowerCase();
+
+    if (label) {
+      node.find("b, strong, label").remove();
+      const value = cleanText(node.text());
+      if (value && !seen.has(label)) {
+        metadata[label] = value;
+        seen.add(label);
+      }
+      continue;
+    }
+
+    // Fallback jika span memakai format "Key: Value" tanpa tag <b>/<strong>
+    const raw = cleanText($(element).text());
+    const colonIdx = raw.indexOf(":");
+    if (colonIdx > 0) {
+      const k = raw.slice(0, colonIdx).trim().toLowerCase();
+      const v = raw.slice(colonIdx + 1).trim();
+      if (k && v && !seen.has(k)) {
+        metadata[k] = v;
+        seen.add(k);
+      }
+    }
+  }
+
+  return metadata;
+}
+
+function findField(metadata: Record<string, string>, aliases: string[]): string | null {
+  for (const alias of aliases) {
+    const key = Object.keys(metadata).find(
+      (item) => item === alias || item.includes(alias)
+    );
+    if (key && metadata[key]) return metadata[key];
+  }
+  return null;
+}
+
+function extractGenres($: cheerio.CheerioAPI): string[] {
+  const genres: string[] = [];
+  const seen = new Set<string>();
+
+  $(".genxed a, .mgen a, .genre-info a, .genres a").each((_, element) => {
+    const name = cleanText($(element).text());
+    if (!name || seen.has(name.toLowerCase())) return;
+    seen.add(name.toLowerCase());
+    genres.push(name);
+  });
+
+  return genres;
+}
+
+function extractEpisodes(
+  $: cheerio.CheerioAPI,
+  origin: string
+): ScrapedEpisodeItem[] {
+  const episodes: ScrapedEpisodeItem[] = [];
+  const seen = new Set<string>();
+
+  const selectors = [
+    ".eplister ul li",
+    ".eplister li",
+    ".episodelist li",
+    ".episode-list li",
+    ".listing-episode li",
+    ".bxcl ul li",
+    ".clstyle li",
+  ];
+
+  $(selectors.join(",")).each((_, element) => {
+    const item = $(element);
+    const anchor = item.find("a[href]").first();
+    const epUrl = normalizeUrl(anchor.attr("href"), origin);
+
+    if (!epUrl || epUrl === "#" || seen.has(epUrl)) return;
+    seen.add(epUrl);
+
+    const rawNum = cleanText(
+      item.find(".epl-num, .episode-number").first().text()
+    ).replace(/\s*\[\d+\]/g, "");
+
+    const epTitle = cleanText(
+      anchor.attr("title") ||
+        item.find(".epl-title, .playinfo h4, .playinfo span").first().text() ||
+        anchor.text()
+    );
+
+    if (!epTitle) return;
+
+    const titleEpMatch = epTitle.match(/\bEp(?:isode)?\.?\s+(\d+(?:\.\d+)?)/i);
+    const urlEpMatch = epUrl.match(/-ep(?:isode)?-(\d+(?:-\d+)?)/i);
+    const fallbackNumMatch = rawNum.match(/\d+(?:\.\d+)?/);
+    const validFallback =
+      fallbackNumMatch && !/^20[2-3]\d$/.test(fallbackNumMatch[0])
+        ? fallbackNumMatch[0]
+        : null;
+
+    const epNumStr = titleEpMatch
+      ? titleEpMatch[1]
+      : urlEpMatch
+      ? urlEpMatch[1].replace("-", ".")
+      : validFallback
+      ? validFallback
+      : String(episodes.length + 1);
+
+    const parsedNum = parseFloat(epNumStr) || episodes.length + 1;
+
+    episodes.push({
+      num: epNumStr,
+      episodeNumber: parsedNum,
+      slug: `episode-${epNumStr.replace(".", "-")}`,
+      title: epTitle || `Episode ${epNumStr}`,
+      date: cleanText(item.find(".epl-date, .date").first().text()),
+      subtitle: cleanText(item.find(".epl-sub").first().text()),
+      url: epUrl,
+    });
+  });
+
+  return episodes;
+}
+
+// ================================
+// EXPORTED SCRAPER FUNCTIONS
+// ================================
+
+export async function getLatest(page = 1): Promise<{
+  page: number;
+  results: ScrapedCatalogItem[];
+  hasNext: boolean;
+}> {
+  const base = getBaseUrl();
+  const safePage = Math.max(1, Number(page) || 1);
+  const url = safePage === 1 ? `${base}/` : `${base}/page/${safePage}/`;
+
+  const html = await fetchHtml(url, 600);
+  const $ = cheerio.load(html);
+
+  return {
+    page: safePage,
+    results: parseCards($, base),
+    hasNext: $("a.next, .hpage a.r").length > 0,
+  };
+}
+
+export async function getOngoing(page = 1): Promise<ScrapedCatalogItem[]> {
+  return donghiveProvider.getCatalog("ongoing", page);
+}
+
+export async function getPopular(page = 1): Promise<ScrapedCatalogItem[]> {
+  return donghiveProvider.getCatalog("popular", page);
+}
+
+export async function getGenres(): Promise<{
+  genres: { name: string; slug: string; url: string }[];
+}> {
+  const base = getBaseUrl();
+  const html = await fetchHtml(`${base}/anime/list-mode/`, 3600);
+  const $ = cheerio.load(html);
+
+  const results: { name: string; slug: string; url: string }[] = [];
+  const seen = new Set<string>();
+
+  $('a[href*="/genre/"], .genxed a, .genre-list a').each((_, element) => {
+    const name = cleanText($(element).text());
+    const url = normalizeUrl($(element).attr("href"), base);
+
+    if (!name || !url || seen.has(url)) return;
+    seen.add(url);
+
+    let slug = generateSlug(name);
+    try {
+      slug = new URL(url).pathname.replace(/^\/+|\/+$/g, "");
+    } catch {
+      // Gunakan fallback slug dari nama
+    }
+
+    results.push({ name, slug, url });
+  });
+
+  return { genres: results };
+}
+
+export async function getGenre(
+  slug: string,
+  page = 1
+): Promise<{ genre: string; page: number; results: ScrapedCatalogItem[] }> {
+  const cleanSlug = cleanText(slug).replace(/^\/+|\/+$/g, "");
+  if (!cleanSlug) {
+    throw new Error("Slug genre wajib diisi");
+  }
+
+  const base = getBaseUrl();
+  const safePage = Math.max(1, Number(page) || 1);
+  const path =
+    safePage > 1
+      ? `/genre/${encodeURIComponent(cleanSlug)}/page/${safePage}/`
+      : `/genre/${encodeURIComponent(cleanSlug)}/`;
+
+  const html = await fetchHtml(`${base}${path}`, 900);
+  const $ = cheerio.load(html);
+
+  return {
+    genre: cleanSlug,
+    page: safePage,
+    results: parseCards($, base),
+  };
+}
+
+// ================================
+// MAIN DONGHIVE PROVIDER
+// ================================
+
+export const donghiveProvider: DonghuaScraperProvider = {
+  name: "Donghive",
 
   isMatchUrl(url: string): boolean {
-    return /animexin\./i.test(url);
+    return /donghive\./i.test(url);
   },
 
   async getCatalog(mode: CatalogMode, page = 1): Promise<ScrapedCatalogItem[]> {
     const base = getBaseUrl();
-    const path =
-      mode === "popular"
-        ? page > 1
-          ? `/anime/page/${page}/?order=popular`
-          : `/anime/?order=popular`
-        : mode === "movie"
-        ? page > 1
-          ? `/anime/page/${page}/?type=movie`
-          : `/anime/?type=movie`
-        : mode === "completed"
-        ? page > 1
-          ? `/anime/page/${page}/?status=completed`
-          : `/anime/?status=completed`
-        : page > 1
-        ? `/page/${page}/`
-        : `/`;
+    const safePage = Math.max(1, Number(page) || 1);
+    const params = new URLSearchParams();
 
-    const html = await fetchHtml(`${base}${path}`, 600);
+    if (mode === "popular") {
+      params.set("order", "popular");
+    } else if (mode === "movie") {
+      params.set("type", "movie");
+      params.set("order", "update");
+    } else if (mode === "completed") {
+      params.set("status", "completed");
+      params.set("order", "update");
+    } else {
+      params.set("status", "ongoing");
+      params.set("order", "update");
+    }
+
+    const path = safePage > 1 ? `/anime/page/${safePage}/` : `/anime/`;
+    const html = await fetchHtml(`${base}${path}?${params.toString()}`, 900);
     const $ = cheerio.load(html);
-    const list: ScrapedCatalogItem[] = [];
-    const seen = new Set<string>();
 
-    const container =
-      mode === "ongoing" && $(".listupd").length > 1
-        ? $(".listupd").eq(1)
-        : $(".listupd").first();
+    const defaultType = mode === "movie" ? "Movie" : "ONA";
+    const items = parseCards(
+      $,
+      base,
+      ".listupd .bsx, .listupd .bs, .listupd article, .listupd .bsu",
+      defaultType
+    );
 
-    container.find(".bs .bsx a").each((_, el) => {
-      const href = normalizeUrl($(el).attr("href"), base);
-      if (!href || seen.has(href)) return;
-      seen.add(href);
+    if (mode === "completed") {
+      return items.map((item) => ({
+        ...item,
+        epBadge: item.epBadge || "Completed",
+      }));
+    }
 
-      const rawTitle = cleanText(
-        $(el).attr("title") ||
-          $(el).find(".tt").clone().children().remove().end().text()
-      );
-      const cover = normalizeUrl(
-        $(el).find("img").attr("src") || $(el).find("img").attr("data-src"),
-        base
-      );
-      const rawType =
-        cleanText($(el).find(".typez").text()) ||
-        (mode === "movie" ? "Movie" : "ONA");
-      const rawEpBadge = cleanText($(el).find(".epx").text());
-
-      const { title, epBadge } = splitTitleAndEpisode(rawTitle, rawEpBadge, href, rawType);
-      const isMovie =
-        mode === "movie" ||
-        isMovieContent(rawTitle, href, rawType) ||
-        /^movie$/i.test(epBadge);
-
-      const finalType = isMovie ? "Movie" : rawType;
-      const finalBadge = isMovie
-        ? "Movie"
-        : mode === "completed" && !epBadge
-        ? "Completed"
-        : epBadge;
-
-      const seriesUrl = toSeriesUrl(href, base);
-
-      if (title) {
-        list.push({
-          title,
-          slug: generateSlug(title),
-          url: seriesUrl,
-          cover,
-          type: finalType,
-          epBadge: finalBadge,
-          source: "AnimeXin",
-        });
-      }
-    });
-
-    return list;
+    return items;
   },
 
   async search(query: string): Promise<ScrapedCatalogItem[]> {
+    const cleanQuery = cleanText(query);
+    if (!cleanQuery) {
+      return [];
+    }
+
     const base = getBaseUrl();
-    const html = await fetchHtml(`${base}/?s=${encodeURIComponent(query)}`, 600);
+    const html = await fetchHtml(`${base}/?s=${encodeURIComponent(cleanQuery)}`, 600);
     const $ = cheerio.load(html);
-    const results: ScrapedCatalogItem[] = [];
-    const seen = new Set<string>();
 
-    $(".listupd .bs .bsx a").each((_, el) => {
-      const href = normalizeUrl($(el).attr("href"), base);
-      if (!href || seen.has(href)) return;
-      seen.add(href);
-
-      const rawTitle = cleanText(
-        $(el).attr("title") ||
-          $(el).find(".tt").clone().children().remove().end().text() ||
-          $(el).find("h2").text()
-      );
-      const cover = normalizeUrl(
-        $(el).find("img").attr("src") || $(el).find("img").attr("data-src"),
-        base
-      );
-      const rawType = cleanText($(el).find(".typez").text()) || "ONA";
-      const rawEpBadge = cleanText($(el).find(".epx").text());
-
-      const { title, epBadge } = splitTitleAndEpisode(rawTitle, rawEpBadge, href, rawType);
-      const isMovie = isMovieContent(rawTitle, href, rawType) || /^movie$/i.test(epBadge);
-
-      const finalType = isMovie ? "Movie" : rawType;
-      const finalBadge = isMovie ? "Movie" : epBadge;
-      const seriesUrl = toSeriesUrl(href, base);
-
-      if (title) {
-        results.push({
-          title,
-          slug: generateSlug(title),
-          url: seriesUrl,
-          cover,
-          type: finalType,
-          epBadge: finalBadge,
-          source: "AnimeXin",
-        });
-      }
-    });
-
-    return results;
+    return parseCards($, base, ".listupd .bsx, .listupd .bs, .bsx");
   },
 
   async getSchedule(): Promise<ScrapedScheduleGroup[]> {
@@ -242,42 +522,86 @@ export const animexinProvider: DonghuaScraperProvider = {
     const $ = cheerio.load(html);
     const schedule: ScrapedScheduleGroup[] = [];
 
-    $(".bixbox").each((_, box) => {
-      const dayRaw = $(box).find(".releases h3, h3").first().text().trim();
-      if (
-        !dayRaw ||
-        !/monday|tuesday|wednesday|thursday|friday|saturday|sunday/i.test(dayRaw)
-      ) {
-        return;
-      }
+    // 1. Struktur utama berbasis .bixbox
+    $(".bixbox").each((_, element) => {
+      const heading = cleanText($(element).find(".releases h3, h3").first().text());
+      const dayKey = Object.keys(DAYS).find((key) =>
+        heading.toLowerCase().includes(key)
+      );
+
+      if (!dayKey) return;
 
       const items: ScrapedScheduleGroup["items"] = [];
-      $(box)
-        .find(".bs .bsx a")
-        .each((__, a) => {
-          const href = normalizeUrl($(a).attr("href"), base);
+      const seen = new Set<string>();
+
+      $(element)
+        .find(".bs .bsx a, .bsx a, a[href]")
+        .each((__, anchor) => {
+          const url = normalizeUrl($(anchor).attr("href"), base);
           const title = cleanText(
-            $(a).attr("title") ||
-              $(a).find(".tt").clone().children().remove().end().text()
+            $(anchor).attr("title") ||
+              $(anchor).find(".tt").clone().children().remove().end().text() ||
+              $(anchor).text()
           );
-          const cover = normalizeUrl(
-            $(a).find("img").attr("src") || $(a).find("img").attr("data-src"),
-            base
-          );
-          if (title && href) {
-            items.push({
-              title,
-              slug: generateSlug(title),
-              url: href,
-              cover,
-            });
-          }
+
+          if (!title || !url || seen.has(url)) return;
+          seen.add(url);
+
+          const cover = getImageUrl($, $(anchor).closest(".bsx").length ? $(anchor).closest(".bsx") : $(anchor), base);
+
+          items.push({
+            title,
+            slug: generateSlug(title),
+            url: toSeriesUrl(url, base),
+            cover,
+          });
         });
 
       if (items.length > 0) {
-        schedule.push({ day: cleanText(dayRaw), items });
+        schedule.push({
+          day: DAYS[dayKey],
+          items,
+        });
       }
     });
+
+    // 2. Fallback untuk struktur jadwal berbasis heading h2 / h3
+    if (schedule.length === 0) {
+      $("h2, h3").each((_, heading) => {
+        const raw = cleanText($(heading).text());
+        const dayKey = Object.keys(DAYS).find((key) => raw.toLowerCase() === key);
+
+        if (!dayKey) return;
+
+        const items: ScrapedScheduleGroup["items"] = [];
+        const seen = new Set<string>();
+
+        $(heading)
+          .nextUntil("h2, h3")
+          .find("a[href]")
+          .each((__, anchor) => {
+            const title = cleanText($(anchor).text());
+            const url = normalizeUrl($(anchor).attr("href"), base);
+
+            if (!title || !url || seen.has(url)) return;
+            seen.add(url);
+
+            items.push({
+              title,
+              slug: generateSlug(title),
+              url: toSeriesUrl(url, base),
+              cover: getImageUrl($, $(anchor), base),
+            });
+          });
+
+        if (items.length > 0) {
+          schedule.push({
+            day: DAYS[dayKey],
+            items,
+          });
+        }
+      });
+    }
 
     return schedule;
   },
@@ -290,10 +614,14 @@ export const animexinProvider: DonghuaScraperProvider = {
       url = normalizeUrl(url, origin);
     }
 
+    if (!url || !this.isMatchUrl(url)) {
+      throw new Error("URL Donghive tidak valid");
+    }
+
     let html = await fetchHtml(url, 300);
     let $ = cheerio.load(html);
 
-    // Jika URL yang masuk adalah halaman episode (bukan /anime/...), cari link induk seri terlebih dahulu
+    // Jika URL yang dimasukkan adalah halaman episode, arahkan ke halaman seri induk
     if (!/\/anime\//i.test(url)) {
       const parentSeriesUrl = normalizeUrl(
         $(
@@ -311,101 +639,124 @@ export const animexinProvider: DonghuaScraperProvider = {
       }
     }
 
-    const rawTitle = cleanText($("h1.entry-title").text()) || "Tanpa Judul";
-    const title = rawTitle
-      .replace(/\bEp(?:isode)?\.?\s+\d+.*$/i, "")
-      .replace(/\b(Indonesia|English|Sub|Subtitle).*$/i, "")
-      .replace(/[-–:|]+$/, "")
-      .trim();
+    const jsonLd = extractJsonLd($);
+    const rawMeta = extractMetadata($);
+    const genres = extractGenres($);
 
-    const altTitle = cleanText($(".alter").text());
-    const cover = normalizeUrl(
-      $(".thumb img").attr("src") || $(".thumb img").attr("data-src"),
-      origin
-    );
-    const ratingRaw = cleanText($(".rating strong").text().replace(/rating/i, ""));
+    const rawTitle =
+      getTextBySelectors($, [
+        "h1.entry-title",
+        ".entry-title",
+        ".infox h1",
+        ".anime-title",
+      ]) ||
+      getMetaContent($, ['meta[property="og:title"]']) ||
+      "Tanpa Judul";
+
+    const title =
+      rawTitle
+        .replace(/\bEp(?:isode)?\.?\s+\d+.*$/i, "")
+        .replace(/\b(Indonesia|English|Sub|Subtitle).*$/i, "")
+        .replace(/[-–:|]+$/, "")
+        .trim() || rawTitle;
+
+    const altTitle = getTextBySelectors($, [
+      ".alter",
+      ".alternative-title",
+      ".alternative",
+      ".jtitle",
+    ]);
+
+    const cover =
+      normalizeUrl(
+        getMetaContent($, [
+          'meta[property="og:image"]',
+          'meta[name="twitter:image"]',
+        ]),
+        origin
+      ) ||
+      normalizeUrl($(".thumb img").first().attr("data-src"), origin) ||
+      normalizeUrl($(".thumb img").first().attr("data-lazy-src"), origin) ||
+      normalizeUrl($(".thumb img").first().attr("src"), origin) ||
+      normalizeUrl($(".bigcover img").first().attr("src"), origin);
+
+    const ratingRaw =
+      getTextBySelectors($, [
+        ".rating .rating-score",
+        ".rating-prc .num",
+        ".rating strong",
+        '[itemprop="ratingValue"]',
+      ]).replace(/rating/i, "") || getJsonValue(jsonLd, ["ratingValue"]);
+
     const rating = parseFloat(ratingRaw) || 0;
 
-    const info: Record<string, string> = {};
-    $(".spe span").each((_, el) => {
-      const raw = cleanText($(el).text());
-      const idx = raw.indexOf(":");
-      if (idx > 0) {
-        const k = raw.slice(0, idx).trim();
-        const v = raw.slice(idx + 1).trim();
-        if (k && v) info[k] = v;
-      }
-    });
+    const synopsis =
+      getTextBySelectors($, [
+        ".entry-content .description",
+        ".synopsis",
+        ".anime-synopsis",
+        ".infox .desc",
+        ".info-content .desc",
+        '.entry-content[itemprop="description"]',
+        ".synp .entry-content",
+        '[itemprop="description"]',
+      ]) ||
+      getMetaContent($, [
+        'meta[name="description"]',
+        'meta[property="og:description"]',
+      ]) ||
+      getJsonValue(jsonLd, ["description"]);
 
-    const genres = $(".genxed a")
-      .map((_, el) => cleanText($(el).text()))
-      .get()
-      .filter(Boolean);
+    const updated =
+      getTextBySelectors($, [
+        ".last-updated",
+        ".updated",
+        "time.updated",
+        ".entry-meta time",
+      ]) || null;
 
-    const synopsis = cleanText(
-      $(".entry-content[itemprop='description'], .synp .entry-content")
-        .text()
-        .replace(/^English\s*/i, "")
-    );
-
-    const movieFlag = isMovieContent(title, url, info["Type"] || "");
-
-    const parseEpisodesFromDoc = (doc: cheerio.CheerioAPI): ScrapedEpisodeItem[] => {
-      const list: ScrapedEpisodeItem[] = [];
-      const seenEp = new Set<string>();
-
-      doc(
-        ".eplister ul li a, .episodelist ul li a, #singlepisode .episodelist li a, #episode_list li a"
-      ).each((_, el) => {
-        const epUrl = normalizeUrl(doc(el).attr("href"), origin);
-        if (!epUrl || epUrl === "#" || seenEp.has(epUrl)) return;
-        seenEp.add(epUrl);
-
-        const rawNum = cleanText(doc(el).find(".epl-num").text()).replace(
-          /\s*\[\d+\]/g,
-          ""
-        );
-        const epTitle = cleanText(
-          doc(el).find(".epl-title, .playinfo h4, .playinfo span").first().text() ||
-            doc(el).text()
-        );
-
-        const titleEpMatch = epTitle.match(/\bEp(?:isode)?\.?\s+(\d+(?:\.\d+)?)/i);
-        const urlEpMatch = epUrl.match(/-ep(?:isode)?-(\d+(?:-\d+)?)/i);
-        const fallbackNumMatch = rawNum.match(/\d+(?:\.\d+)?/);
-        const validFallback =
-          fallbackNumMatch && !/^20[2-3]\d$/.test(fallbackNumMatch[0])
-            ? fallbackNumMatch[0]
-            : null;
-
-        const epNumStr = titleEpMatch
-          ? titleEpMatch[1]
-          : urlEpMatch
-          ? urlEpMatch[1].replace("-", ".")
-          : validFallback
-          ? validFallback
-          : String(list.length + 1);
-
-        const parsedNum = parseFloat(epNumStr) || list.length + 1;
-        const displayNum = epNumStr;
-
-        list.push({
-          num: displayNum,
-          episodeNumber: parsedNum,
-          slug: `episode-${displayNum.replace(".", "-")}`,
-          title: epTitle || `Episode ${displayNum}`,
-          date: cleanText(doc(el).find(".epl-date").text()),
-          url: epUrl,
-        });
-      });
-
-      return list;
+    const metadata: ScrapedDonghuaMetadata = {
+      status: findField(rawMeta, ["status"]),
+      type: findField(rawMeta, ["type"]),
+      season: findField(rawMeta, ["season"]),
+      released: findField(rawMeta, ["released"]),
+      year: findField(rawMeta, ["year"]),
+      totalEpisodes: findField(rawMeta, ["episodes"]),
+      duration: findField(rawMeta, ["duration"]),
+      studio: findField(rawMeta, ["studio"]),
+      network: findField(rawMeta, ["network"]),
+      country: findField(rawMeta, ["country"]),
+      author: findField(rawMeta, ["author"]),
+      director: findField(rawMeta, ["director"]),
+      fansub: findField(rawMeta, ["fansub"]),
+      genres,
+      raw: rawMeta,
     };
 
-    let episodes = parseEpisodesFromDoc($);
+    // Sinkronkan juga ke record `info` agar kompatibel dengan komponen/API yang membaca `detail.info`
+    const info: Record<string, string> = {};
+    for (const [key, val] of Object.entries(rawMeta)) {
+      const formattedKey = key.charAt(0).toUpperCase() + key.slice(1);
+      info[formattedKey] = val;
+    }
+    if (metadata.status) info["Status"] = metadata.status;
+    if (metadata.type) info["Type"] = metadata.type;
+    if (metadata.season) info["Season"] = metadata.season;
+    if (metadata.released) info["Released"] = metadata.released;
+    if (metadata.year) info["Year"] = metadata.year;
+    if (metadata.totalEpisodes) info["Episodes"] = metadata.totalEpisodes;
+    if (metadata.duration) info["Duration"] = metadata.duration;
+    if (metadata.studio) info["Studio"] = metadata.studio;
+    if (metadata.network) info["Network"] = metadata.network;
+    if (metadata.country) info["Country"] = metadata.country;
+    if (metadata.author) info["Author"] = metadata.author;
+    if (metadata.director) info["Director"] = metadata.director;
+    if (metadata.fansub) info["Fansub"] = metadata.fansub;
 
-    // Fallback: Jika halaman /anime/... hasil tebakan slug masih 0 episode,
-    // cari via endpoint search AnimeXin lalu ambil dari link induk seri atau playlist post-nya
+    const movieFlag = isMovieContent(title, url, metadata.type || "");
+    let episodes = extractEpisodes($, origin);
+
+    // Fallback: Jika halaman seri belum mengembalikan episode, cari lewat endpoint search
     if (episodes.length === 0 && title && title !== "Tanpa Judul") {
       try {
         const searchHtml = await fetchHtml(
@@ -414,7 +765,7 @@ export const animexinProvider: DonghuaScraperProvider = {
         );
         const $search = cheerio.load(searchHtml);
         const firstPostUrl = normalizeUrl(
-          $search(".listupd .bs .bsx a").first().attr("href"),
+          $search(".listupd .bs .bsx a, .listupd .bsx a").first().attr("href"),
           origin
         );
 
@@ -434,20 +785,18 @@ export const animexinProvider: DonghuaScraperProvider = {
           if (realSeriesUrl && realSeriesUrl !== url) {
             html = await fetchHtml(realSeriesUrl, 300);
             $ = cheerio.load(html);
-            episodes = parseEpisodesFromDoc($);
+            episodes = extractEpisodes($, origin);
           }
 
           if (episodes.length === 0) {
-            episodes = parseEpisodesFromDoc($post);
+            episodes = extractEpisodes($post, origin);
           }
         }
       } catch {
-        // abaikan jika fallback gagal
+        // Abaikan jika pencarian fallback gagal
       }
     }
 
-    // Jika ini adalah Movie/Single Video yang hanya punya 1 item tapi angkanya terbaca ratusan/tahun,
-    // paksa menjadi Episode 1 agar rapi seperti Movie
     if (episodes.length === 1 && (movieFlag || episodes[0].episodeNumber > 500)) {
       episodes[0] = {
         ...episodes[0],
@@ -458,7 +807,10 @@ export const animexinProvider: DonghuaScraperProvider = {
       };
     }
 
-    if (episodes.length === 0 && $("#embed_holder iframe, .player-embed iframe").length > 0) {
+    if (
+      episodes.length === 0 &&
+      $("#embed_holder iframe, .player-embed iframe").length > 0
+    ) {
       episodes.push({
         num: "1",
         episodeNumber: 1,
@@ -470,7 +822,7 @@ export const animexinProvider: DonghuaScraperProvider = {
     }
 
     return {
-      source: "AnimeXin",
+      source: "Donghive",
       url,
       slug: generateSlug(title),
       title,
@@ -478,11 +830,17 @@ export const animexinProvider: DonghuaScraperProvider = {
       cover,
       rating,
       info,
+      metadata,
       genres,
-      synopsis,
+      synopsis: synopsis.replace(/^English\s*/i, ""),
+      updated,
       episodes,
     };
   },
+
+  // ================================
+  // STREAMING & PLAYER (ADAPTASI ANIMEXIN)
+  // ================================
 
   async getEpisode(url: string): Promise<ScrapedEpisodeStream> {
     let origin = getBaseUrl();
@@ -492,17 +850,24 @@ export const animexinProvider: DonghuaScraperProvider = {
       url = normalizeUrl(url, origin);
     }
 
+    if (!url || !this.isMatchUrl(url)) {
+      throw new Error("URL episode Donghive tidak valid");
+    }
+
     const html = await fetchHtml(url, 600);
     const $ = cheerio.load(html);
-    const title = cleanText($("h1.entry-title").text()) || "Episode Donghua";
+    const title = cleanText($("h1.entry-title").first().text()) || "Episode Donghua";
 
     const streams: ScrapedStreamSource[] = [];
     const seenUrl = new Set<string>();
 
-    const defaultIframe = normalizeUrl(
-      $("#embed_holder iframe, .player-embed iframe").first().attr("src"),
-      origin
-    );
+    // 1. Default embed player iframe
+    const defaultIframeEl = $("#embed_holder iframe, .player-embed iframe").first();
+    const defaultIframe =
+      normalizeUrl(defaultIframeEl.attr("src"), origin) ||
+      normalizeUrl(defaultIframeEl.attr("data-src"), origin) ||
+      normalizeUrl(defaultIframeEl.attr("data-lazy-src"), origin);
+
     if (defaultIframe && !seenUrl.has(defaultIframe)) {
       seenUrl.add(defaultIframe);
       streams.push({
@@ -512,6 +877,7 @@ export const animexinProvider: DonghuaScraperProvider = {
       });
     }
 
+    // 2. Mirror server options (Base64 encoded iframe / direct URL)
     $("select.mirror option").each((_, el) => {
       const val = $(el).attr("value")?.trim();
       const label = cleanText($(el).text());
@@ -521,11 +887,13 @@ export const animexinProvider: DonghuaScraperProvider = {
       try {
         decoded = Buffer.from(val, "base64").toString("utf8");
       } catch {
-        return;
+        decoded = val;
       }
 
       const srcMatch = decoded.match(/src=["']([^"']+)["']/i);
-      const streamUrl = normalizeUrl(srcMatch?.[1] || "", origin);
+      const rawCandidate = srcMatch?.[1] || (/^https?:\/\//i.test(decoded) ? decoded : "");
+      const streamUrl = normalizeUrl(rawCandidate, origin);
+
       if (streamUrl && !seenUrl.has(streamUrl)) {
         seenUrl.add(streamUrl);
         streams.push({
@@ -536,15 +904,19 @@ export const animexinProvider: DonghuaScraperProvider = {
       }
     });
 
+    // Prioritaskan server subtitle Indonesia di urutan atas
     streams.sort((a, b) => {
       const aId = /indo/i.test(a.label) ? 0 : 1;
       const bId = /indo/i.test(b.label) ? 0 : 1;
       return aId - bId;
     });
 
+    // 3. Link download episode
     const downloads: ScrapedDownloadGroup[] = [];
     $(".mctnx .soraddlx, .dlbox ul li").each((_, box) => {
-      const groupHeading = cleanText($(box).find(".sorattlx, strong, h3").first().text());
+      const groupHeading = cleanText(
+        $(box).find(".sorattlx, strong, h3").first().text()
+      );
       if (/membership\s*vip/i.test(groupHeading)) return;
 
       const items = $(box).find(".soraurlx");
@@ -553,6 +925,7 @@ export const animexinProvider: DonghuaScraperProvider = {
         items.each((__, row) => {
           const res = cleanText($(row).find("strong").first().text());
           const links: { host: string; url: string }[] = [];
+
           $(row)
             .find("a")
             .each((___, a) => {
@@ -562,6 +935,7 @@ export const animexinProvider: DonghuaScraperProvider = {
                 links.push({ host, url: href });
               }
             });
+
           if (links.length) {
             downloads.push({
               quality: [groupHeading, res].filter(Boolean).join(" — "),
@@ -572,15 +946,20 @@ export const animexinProvider: DonghuaScraperProvider = {
       }
     });
 
+    // 4. Navigasi episode sebelumnya, berikutnya, dan halaman induk seri
     const prevUrl = normalizeUrl(
-      $(".naveps .nvs a[rel='prev'], .naveps .nvs:first-child a").attr("href"),
+      $(".naveps .nvs a[rel='prev'], .naveps .nvs:first-child a")
+        .first()
+        .attr("href"),
       origin
     );
     const nextUrl = normalizeUrl(
-      $(".naveps .nvs a[rel='next'], .naveps .nvs:last-child a").attr("href"),
+      $(".naveps .nvs a[rel='next'], .naveps .nvs:last-child a")
+        .first()
+        .attr("href"),
       origin
     );
-    const seriesUrl = normalizeUrl($(".naveps .nvsc a").attr("href"), origin);
+    const seriesUrl = normalizeUrl($(".naveps .nvsc a").first().attr("href"), origin);
 
     return {
       title,
@@ -593,3 +972,5 @@ export const animexinProvider: DonghuaScraperProvider = {
     };
   },
 };
+
+export default donghiveProvider;
