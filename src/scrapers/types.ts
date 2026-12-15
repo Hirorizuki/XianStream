@@ -1,3 +1,5 @@
+export type CatalogMode = "ongoing" | "popular" | "movie" | "completed";
+
 export interface ScrapedCatalogItem {
   title: string;
   slug: string;
@@ -64,10 +66,10 @@ export interface ScrapedScheduleGroup {
 
 export interface DonghuaScraperProvider {
   name: string;
-  isMatchUrl: (url: string) => boolean;
-  getCatalog: (mode: "ongoing" | "popular", page?: number) => Promise<ScrapedCatalogItem[]>;
-  search: (query: string) => Promise<ScrapedCatalogItem[]>;
-  getSchedule: () => Promise<ScrapedScheduleGroup[]>;
-  getDetail: (url: string) => Promise<ScrapedDonghuaDetail>;
-  getEpisode: (url: string) => Promise<ScrapedEpisodeStream>;
+  isMatchUrl(url: string): boolean;
+  getCatalog(mode: CatalogMode, page?: number): Promise<ScrapedCatalogItem[]>;
+  search(query: string): Promise<ScrapedCatalogItem[]>;
+  getSchedule(): Promise<ScrapedScheduleGroup[]>;
+  getDetail(url: string): Promise<ScrapedDonghuaDetail>;
+  getEpisode(url: string): Promise<ScrapedEpisodeStream>;
 }
