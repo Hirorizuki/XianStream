@@ -5,9 +5,10 @@ import { scraperManager } from "@/scrapers";
 import { ScrapedCatalogItem, ScrapedScheduleGroup } from "@/scrapers/types";
 import { prisma } from "@/lib/prisma";
 import { DonghuaCard, DonghuaCardItem } from "@/components/donghua/DonghuaCard";
-import { enrichCatalogWithEpisodes } from "@/lib/card-enrichment";
+import { enrichCatalogBatch, PendingSyncItem } from "@/lib/card-enrichment";
+import { CardAutoSync } from "@/components/donghua/CardAutoSync";
 
-export const revalidate = 600;
+export const revalidate = 60;
 
 const DAY_LABELS_ID: Record<string, string> = {
   Monday: "Senin",
@@ -100,22 +101,26 @@ export default async function ExplorePage({ searchParams }: ExplorePageProps) {
     );
   }
 
-  // Ambil jumlah episode langsung dari Daftar Episode di DB / halaman seri
-  const enrichedItems: DonghuaCardItem[] =
-    tab !== "schedule" && items.length > 0
-      ? await enrichCatalogWithEpisodes(items, {
-          fetchMissing: tab !== "movie",
-          maxFetch: 12,
-          defaultStatus:
-            tab === "completed" || tab === "movie" ? "Completed" : undefined,
-        })
-      : [];
+  let enrichedItems: DonghuaCardItem[] = [];
+  let pendingSync: PendingSyncItem[] = [];
+
+  if (tab !== "schedule" && items.length > 0) {
+    const batchResult = await enrichCatalogBatch(items, {
+      fetchMissing: tab !== "movie",
+      maxFetch: 12,
+      timeoutMs: 6500,
+      defaultStatus:
+        tab === "completed" || tab === "movie" ? "Completed" : undefined,
+    });
+    enrichedItems = batchResult.items;
+    pendingSync = batchResult.pendingSync;
+  }
 
   const enrichedScheduleGroups =
     tab === "schedule" && scheduleGroups.length > 0
       ? await Promise.all(
           scheduleGroups.map(async (group) => {
-            const groupCards = await enrichCatalogWithEpisodes(
+            const batchResult = await enrichCatalogBatch(
               group.items.map((item) => ({
                 title: item.title,
                 slug: item.slug,
@@ -129,7 +134,7 @@ export default async function ExplorePage({ searchParams }: ExplorePageProps) {
             );
             return {
               day: group.day,
-              items: groupCards,
+              items: batchResult.items,
             };
           })
         )
@@ -137,6 +142,8 @@ export default async function ExplorePage({ searchParams }: ExplorePageProps) {
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 space-y-6">
+      <CardAutoSync items={pendingSync} />
+
       {/* Search Bar */}
       <form action="/explore" method="GET" className="relative">
         <Search className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-zinc-500" />
