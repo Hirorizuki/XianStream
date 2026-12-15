@@ -19,18 +19,31 @@ function splitTitleAndEpisode(rawTitle: string, rawEpBadge: string, href: string
   let title = rawTitle;
   let epBadge = rawEpBadge;
 
-  // 1. Cek pola "Judul Donghua Episode 46 [254]" atau "Judul Donghua Ep 204 [127]"
+  // 1. Cek pola "Judul Donghua Episode 46 [254]" atau "Judul Donghua Ep 204"
   const epMatch = title.match(/\bEp(?:isode)?\.?\s+(\d+(?:\.\d+)?(?:\s*\[\d+\])?)/i);
   if (epMatch) {
     if (!epBadge || /^(ongoing|completed)$/i.test(epBadge)) {
       epBadge = `Episode ${epMatch[1].trim()}`;
     }
     title = title.slice(0, epMatch.index).trim();
-  } else if (!epBadge || /^(ongoing|completed)$/i.test(epBadge)) {
-    // 2. Fallback ambil nomor episode dari URL (-episode-204- atau -ep-204-)
-    const urlEpMatch = href.match(/-ep(?:isode)?-(\d+(?:-\d+)?)/i);
-    if (urlEpMatch) {
-      epBadge = `Episode ${urlEpMatch[1].replace("-", ".")}`;
+  } else {
+    // 2. Cek pola angka sebelum "Indonesia, English Sub" (misal "... Immortality New 204 Indonesia, English Sub")
+    const numBeforeSub = title.match(
+      /\s+(\d+(?:\.\d+)?(?:\s*\[\d+\])?)\s+(?:Indonesia|English|Sub|Subtitle)\b/i
+    );
+    if (numBeforeSub) {
+      if (!epBadge || /^(ongoing|completed)$/i.test(epBadge)) {
+        epBadge = `Episode ${numBeforeSub[1].trim()}`;
+      }
+      title = title.slice(0, numBeforeSub.index).trim();
+    } else if (!epBadge || /^(ongoing|completed)$/i.test(epBadge)) {
+      // 3. Fallback ambil nomor episode dari URL (-episode-204- atau -ep-204-)
+      const urlEpMatch = href.match(/-ep(?:isode)?-(\d+(?:-\d+)?)/i);
+      if (urlEpMatch) {
+        epBadge = `Episode ${urlEpMatch[1].replace("-", ".")}`;
+      } else if (/\bmovie\b/i.test(title) || /-movie\b/i.test(href)) {
+        epBadge = "Movie";
+      }
     }
   }
 
@@ -46,6 +59,23 @@ function splitTitleAndEpisode(rawTitle: string, rawEpBadge: string, href: string
     .trim();
 
   return { title, epBadge };
+}
+
+function toSeriesUrl(href: string, base: string): string {
+  if (/\/anime\//i.test(href)) return href;
+  try {
+    const pathname = new URL(href).pathname.replace(/^\/+|\/+$/g, "");
+    const cleanSlug = pathname
+      .replace(/-ep(?:isode)?-\d+.*$/i, "")
+      .replace(/-(?:indonesia|english|sub|subtitle).*$/i, "")
+      .replace(/-+$/, "");
+    if (cleanSlug) {
+      return `${base}/anime/${cleanSlug}/`;
+    }
+  } catch {
+    // abaikan jika URL tidak valid
+  }
+  return href;
 }
 
 export const animexinProvider: DonghuaScraperProvider = {
@@ -93,13 +123,7 @@ export const animexinProvider: DonghuaScraperProvider = {
       const rawEpBadge = cleanText($(el).find(".epx").text());
 
       const { title, epBadge } = splitTitleAndEpisode(rawTitle, rawEpBadge, href);
-
-      // Arahkan URL episode ke halaman seri (/anime/slug/) agar klik kartu membuka detail seri
-      let seriesUrl = href;
-      const epSlugMatch = href.match(/\/([^/]+?)-ep(?:isode)?-\d+[^/]*\/?$/i);
-      if (epSlugMatch) {
-        seriesUrl = `${base}/anime/${epSlugMatch[1]}/`;
-      }
+      const seriesUrl = toSeriesUrl(href, base);
 
       if (title) {
         list.push({
@@ -142,12 +166,13 @@ export const animexinProvider: DonghuaScraperProvider = {
       const rawEpBadge = cleanText($(el).find(".epx").text());
 
       const { title, epBadge } = splitTitleAndEpisode(rawTitle, rawEpBadge, href);
+      const seriesUrl = toSeriesUrl(href, base);
 
       if (title) {
         results.push({
           title,
           slug: generateSlug(title),
-          url: href,
+          url: seriesUrl,
           cover,
           type,
           epBadge,
@@ -207,7 +232,12 @@ export const animexinProvider: DonghuaScraperProvider = {
     const $ = cheerio.load(html);
     const origin = new URL(url).origin;
 
-    const title = cleanText($("h1.entry-title").text()) || "Tanpa Judul";
+    const rawTitle = cleanText($("h1.entry-title").text()) || "Tanpa Judul";
+    const title = rawTitle
+      .replace(/\b(Indonesia|English|Sub|Subtitle).*$/i, "")
+      .replace(/[-–:|]+$/, "")
+      .trim();
+
     const altTitle = cleanText($(".alter").text());
     const cover = normalizeUrl(
       $(".thumb img").attr("src") || $(".thumb img").attr("data-src"),
@@ -248,7 +278,6 @@ export const animexinProvider: DonghuaScraperProvider = {
       const rawNum = cleanText($(el).find(".epl-num").text());
       const epTitle = cleanText($(el).find(".epl-title").text());
 
-      // Di AnimeXin, .epl-num berisi ID post internal, sedangkan nomor episode asli ada di .epl-title
       const titleEpMatch = epTitle.match(/\bEp(?:isode)?\.?\s+(\d+(?:\.\d+)?)/i);
       const urlEpMatch = epUrl.match(/-ep(?:isode)?-(\d+(?:-\d+)?)/i);
       const fallbackNumMatch = rawNum.match(/\d+(?:\.\d+)?/);
@@ -273,6 +302,18 @@ export const animexinProvider: DonghuaScraperProvider = {
         url: epUrl,
       });
     });
+
+    // Jika halaman adalah Movie/Single Post dengan player langsung tanpa .eplister
+    if (episodes.length === 0 && $("#embed_holder iframe, .player-embed iframe").length > 0) {
+      episodes.push({
+        num: "1",
+        episodeNumber: 1,
+        slug: "episode-1",
+        title: `${title} (Full)`,
+        date: "",
+        url,
+      });
+    }
 
     return {
       source: "AnimeXin",
@@ -335,7 +376,6 @@ export const animexinProvider: DonghuaScraperProvider = {
       }
     });
 
-    // Prioritaskan mirror Sub Indo
     streams.sort((a, b) => {
       const aId = /indo/i.test(a.label) ? 0 : 1;
       const bId = /indo/i.test(b.label) ? 0 : 1;
