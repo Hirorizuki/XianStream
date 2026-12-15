@@ -12,6 +12,10 @@ import { donghiveProvider } from "./providers/donghive.provider";
 const providers: DonghuaScraperProvider[] = [donghiveProvider, animexinProvider];
 
 export const scraperManager = {
+  getActiveProviders(): string[] {
+    return providers.map((p) => p.name);
+  },
+
   getProviderByUrl(url: string): DonghuaScraperProvider {
     return providers.find((p) => p.isMatchUrl(url)) || donghiveProvider;
   },
