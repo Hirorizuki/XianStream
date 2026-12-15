@@ -20,6 +20,7 @@ function isAdminEmail(email?: string | null): boolean {
 export const { handlers, auth, signIn, signOut } = NextAuth({
   ...authConfig,
   adapter: PrismaAdapter(prisma),
+  session: { strategy: "jwt" },
   providers: [
     ...authConfig.providers,
     Credentials({
@@ -42,7 +43,6 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         const isPasswordValid = await bcrypt.compare(parsed.data.password, user.passwordHash);
         if (!isPasswordValid) return null;
 
-        // Pastikan status ADMIN & seluruh border selalu aktif jika cocok dengan ADMIN_EMAIL
         const adminMatch = isAdminEmail(user.email);
         if (adminMatch && user.role !== "ADMIN") {
           const updated = await prisma.user.update({
@@ -77,8 +77,74 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       },
     }),
   ],
+  callbacks: {
+    ...authConfig.callbacks,
+    async jwt({ token, user, trigger, session }) {
+      if (user?.id) {
+        token.id = user.id;
+      }
+
+      if (trigger === "update" && session) {
+        if (session.name !== undefined) token.name = session.name;
+        if (session.username !== undefined) token.username = session.username;
+        if (session.image !== undefined) token.picture = session.image;
+        if (session.activeBorder !== undefined) token.activeBorder = session.activeBorder;
+        if (session.ownedBorders !== undefined) token.ownedBorders = session.ownedBorders;
+      }
+
+      // Sinkronkan data terbaru langsung dari Neon setiap kali token dibuat/diperbarui
+      if (token.id) {
+        const dbUser = await prisma.user.findUnique({
+          where: { id: token.id as string },
+          select: {
+            role: true,
+            username: true,
+            name: true,
+            image: true,
+            activeBorder: true,
+            ownedBorders: true,
+            email: true,
+          },
+        });
+
+        if (dbUser) {
+          const adminMatch = isAdminEmail(dbUser.email);
+          if (adminMatch && dbUser.role !== "ADMIN") {
+            const promoted = await prisma.user.update({
+              where: { id: token.id as string },
+              data: {
+                role: "ADMIN",
+                ownedBorders: ALL_BORDER_IDS,
+              },
+            });
+            token.role = promoted.role;
+            token.ownedBorders = promoted.ownedBorders;
+          } else {
+            token.role = dbUser.role;
+            token.ownedBorders = adminMatch ? ALL_BORDER_IDS : dbUser.ownedBorders;
+          }
+
+          token.username = dbUser.username;
+          token.name = dbUser.name;
+          token.picture = dbUser.image;
+          token.activeBorder = dbUser.activeBorder;
+        }
+      }
+
+      return token;
+    },
+    async session({ session, token }) {
+      if (session.user) {
+        session.user.id = (token.id as string) || "";
+        session.user.role = (token.role as string) || "USER";
+        session.user.username = (token.username as string) || null;
+        session.user.activeBorder = (token.activeBorder as string) || "qi-condensation";
+        session.user.ownedBorders = (token.ownedBorders as string[]) || ["qi-condensation"];
+      }
+      return session;
+    },
+  },
   events: {
-    // Dijalankan otomatis saat user baru pertama kali mendaftar lewat Google OAuth
     async createUser({ user }) {
       const adminMatch = isAdminEmail(user.email);
       const baseSlug = (user.name || user.email?.split("@")[0] || "cultivator")
@@ -97,7 +163,6 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         },
       });
     },
-    // Pastikan setiap kali Admin login via Google, hak ADMIN & semua border sinkron
     async signIn({ user }) {
       if (user.id && isAdminEmail(user.email)) {
         await prisma.user.update({
