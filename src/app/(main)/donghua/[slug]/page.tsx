@@ -78,9 +78,17 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
     ? normalizeSeriesSourceUrl(donghua.sourceUrl)
     : null;
 
+  const isMovieRecord =
+    /^movie$/i.test(donghua.type || "") ||
+    /\bmovie\b/i.test(donghua.title) ||
+    /-movie(?:-|$)/i.test(donghua.slug);
+
   const hasCorruptData =
     donghua.episodes.some(
-      (ep) => !Number.isFinite(ep.episodeNumber) || ep.episodeNumber > 5000
+      (ep) =>
+        !Number.isFinite(ep.episodeNumber) ||
+        ep.episodeNumber > 500 ||
+        (isMovieRecord && donghua.episodes.length === 1 && ep.episodeNumber !== 1)
     ) ||
     /\b(Indonesia|English|Sub|Subtitle)\b/i.test(donghua.title) ||
     (donghua.sourceUrl !== null && donghua.sourceUrl !== fixedSourceUrl);
@@ -88,7 +96,7 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
   const shouldRefresh =
     fixedSourceUrl &&
     (!donghua.lastScrapedAt ||
-      Date.now() - donghua.lastScrapedAt.getTime() > 1000 * 60 * 30 ||
+      Date.now() - donghua.lastScrapedAt.getTime() > 1000 * 60 * 15 ||
       donghua.episodes.length === 0 ||
       hasCorruptData);
 
@@ -100,15 +108,27 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
       try {
         detail = await scraperManager.getDetail(activeSourceUrl);
       } catch {
-        // Jika URL tebakan /anime/slug/ gagal (404), cari URL asli lewat search
+        detail = null;
+      }
+
+      // PENTING: Jika halaman tebakan /anime/slug/ error ATAU hasilnya 0 episode,
+      // cari langsung lewat search AnimeXin (yang mengembalikan link post episode terbaru)
+      if (!detail || detail.episodes.length === 0) {
         const cleanKeyword = donghua.title
           .replace(/\b(Indonesia|English|Sub|Subtitle).*$/i, "")
           .trim();
         const fallbackHits = await scraperManager.search(cleanKeyword);
-        const found = fallbackHits[0];
+        const found =
+          fallbackHits.find((item) => item.slug === donghua!.slug) ||
+          fallbackHits[0];
+
         if (found?.url) {
           activeSourceUrl = found.url;
-          detail = await scraperManager.getDetail(activeSourceUrl);
+          const retryDetail = await scraperManager.getDetail(activeSourceUrl);
+          if (retryDetail && retryDetail.episodes.length > 0) {
+            detail = retryDetail;
+            activeSourceUrl = retryDetail.url || activeSourceUrl;
+          }
         }
       }
 
@@ -117,17 +137,34 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
           ? null
           : await enrichWithAniList(detail.title || donghua.title).catch(() => null);
 
+        // Normalisasi jika Movie / Single Video hanya 1 episode tapi angkanya ratusan/tahun
+        const normalizedEpisodes =
+          detail.episodes.length === 1 &&
+          (isMovieRecord ||
+            /^movie$/i.test(detail.info?.["Type"] || "") ||
+            detail.episodes[0].episodeNumber > 500)
+            ? [
+                {
+                  ...detail.episodes[0],
+                  num: "1",
+                  episodeNumber: 1,
+                  slug: "episode-1",
+                  title: `${detail.title || donghua.title} (Movie)`,
+                },
+              ]
+            : detail.episodes;
+
         // Jika sebelumnya ada episode corrupt, bersihkan dulu sebelum sync ulang
-        if (hasCorruptData && detail.episodes.length > 0) {
+        if (hasCorruptData && normalizedEpisodes.length > 0) {
           await prisma.episode.deleteMany({
             where: { donghuaId: donghua.id },
           });
         }
 
         // Gunakan createMany (1 query cepat) untuk episode baru + update episode terbaru saja
-        if (detail.episodes.length > 0) {
+        if (normalizedEpisodes.length > 0) {
           await prisma.episode.createMany({
-            data: detail.episodes.map((ep) => ({
+            data: normalizedEpisodes.map((ep) => ({
               donghuaId: donghua!.id,
               episodeNumber: ep.episodeNumber,
               slug: ep.slug,
@@ -139,7 +176,7 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
           });
 
           // Pastikan episode terbaru memiliki sourceUrl paling mutakhir
-          const newest = detail.episodes[0];
+          const newest = normalizedEpisodes[0];
           if (newest) {
             await prisma.episode
               .update({
