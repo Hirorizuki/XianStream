@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef, useMemo } from "react";
 import Hls from "hls.js";
 import {
   Server,
@@ -10,6 +10,7 @@ import {
   ExternalLink,
   Loader2,
   RefreshCw,
+  ShieldCheck,
 } from "lucide-react";
 import { ScrapedDownloadGroup, ScrapedStreamSource } from "@/scrapers/types";
 
@@ -21,12 +22,17 @@ interface DualVideoPlayerProps {
   downloads: ScrapedDownloadGroup[];
 }
 
-// Domain host yang sudah tutup/mati permanen agar langsung dilewati
-const DEAD_HOST_PATTERNS = /streamsb|sbembed|sbplay|sbfull|fembed|femax20|vanfem/i;
-
-function isKnownDeadStream(stream?: ScrapedStreamSource): boolean {
-  if (!stream?.url) return true;
-  return DEAD_HOST_PATTERNS.test(stream.url) || DEAD_HOST_PATTERNS.test(stream.label);
+// Prioritaskan server Sub Indo dan yang paling minim iklan pop-up (Ok.ru, Dailymotion, JW)
+function sortCleanestServers(list: ScrapedStreamSource[]): ScrapedStreamSource[] {
+  const getScore = (label: string) => {
+    const isIndo = /indo/i.test(label) ? 0 : 10;
+    if (/ok\.ru|okru/i.test(label)) return isIndo + 1;
+    if (/dailymotion|jw|main/i.test(label)) return isIndo + 2;
+    if (/streamhide|mp4upload|gdrive/i.test(label)) return isIndo + 3;
+    if (/dood|streamsb/i.test(label)) return isIndo + 5;
+    return isIndo + 4;
+  };
+  return [...list].sort((a, b) => getScore(a.label) - getScore(b.label));
 }
 
 export function DualVideoPlayer({
@@ -36,61 +42,16 @@ export function DualVideoPlayer({
   streams,
   downloads,
 }: DualVideoPlayerProps) {
-  // Cari index server pertama yang valid (tidak termasuk domain mati permanen)
-  const initialIndex = Math.max(
-    0,
-    streams.findIndex((s) => !isKnownDeadStream(s))
-  );
+  const orderedStreams = useMemo(() => sortCleanestServers(streams), [streams]);
 
-  const [activeIndex, setActiveIndex] = useState(initialIndex);
+  const [activeIndex, setActiveIndex] = useState(0);
   const [isLoadingFrame, setIsLoadingFrame] = useState(true);
-  const [failedIndices, setFailedIndices] = useState<number[]>(() =>
-    streams
-      .map((s, idx) => (isKnownDeadStream(s) ? idx : -1))
-      .filter((idx) => idx !== -1)
-  );
-  const [fallbackNotice, setFallbackNotice] = useState<string | null>(null);
+  const [blockAdsPopup, setBlockAdsPopup] = useState(true);
   const [reported, setReported] = useState(false);
   const [reporting, setReporting] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
-  const activeStream = streams[activeIndex] || null;
-
-  // Fungsi pindah ke server sehat berikutnya
-  const switchToNextHealthyServer = useCallback(
-    (failedIdx: number, reason: string) => {
-      setFailedIndices((prev) => (prev.includes(failedIdx) ? prev : [...prev, failedIdx]));
-
-      if (streams.length <= 1) {
-        setIsLoadingFrame(false);
-        return;
-      }
-
-      const failedSet = new Set([...failedIndices, failedIdx]);
-
-      // Cari server berikutnya mulai dari setelah failedIdx, lalu putar dari 0 jika perlu
-      let nextIdx = -1;
-      for (let offset = 1; offset < streams.length; offset++) {
-        const candidate = (failedIdx + offset) % streams.length;
-        if (!failedSet.has(candidate) && !isKnownDeadStream(streams[candidate])) {
-          nextIdx = candidate;
-          break;
-        }
-      }
-
-      if (nextIdx !== -1 && nextIdx !== failedIdx) {
-        const fromLabel = streams[failedIdx]?.label || "Server sebelumnya";
-        const toLabel = streams[nextIdx]?.label || "Server berikutnya";
-        setFallbackNotice(`${fromLabel} ${reason}, otomatis beralih ke ${toLabel}...`);
-        setActiveIndex(nextIdx);
-        setReported(false);
-      } else {
-        setIsLoadingFrame(false);
-        setFallbackNotice("Semua server telah dicoba. Silakan pilih manual atau gunakan link download.");
-      }
-    },
-    [failedIndices, streams]
-  );
+  const activeStream = orderedStreams[activeIndex] || null;
 
   // Tandai episode sebagai "Sudah Ditonton" di localStorage
   useEffect(() => {
@@ -105,20 +66,9 @@ export function DualVideoPlayer({
     }
   }, [donghuaSlug, episodeSlug]);
 
-  // Timeout 8 detik untuk iframe: jika tidak kunjung onLoad, otomatis pindah server
+  // Inisialisasi HLS.js jika server aktif berformat .m3u8
   useEffect(() => {
     setIsLoadingFrame(true);
-    if (!activeStream || activeStream.isHls) return;
-
-    const timer = setTimeout(() => {
-      switchToNextHealthyServer(activeIndex, "lambat/tidak merespons");
-    }, 8000);
-
-    return () => clearTimeout(timer);
-  }, [activeIndex, activeStream, switchToNextHealthyServer]);
-
-  // Inisialisasi HLS.js jika server aktif berformat .m3u8 + deteksi error fatal
-  useEffect(() => {
     if (!activeStream?.isHls || !videoRef.current) return;
 
     const video = videoRef.current;
@@ -131,11 +81,6 @@ export function DualVideoPlayer({
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         setIsLoadingFrame(false);
       });
-      hls.on(Hls.Events.ERROR, (_, data) => {
-        if (data.fatal) {
-          switchToNextHealthyServer(activeIndex, "gagal diputar");
-        }
-      });
     } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
       video.src = activeStream.url;
       setIsLoadingFrame(false);
@@ -144,7 +89,13 @@ export function DualVideoPlayer({
     return () => {
       if (hls) hls.destroy();
     };
-  }, [activeIndex, activeStream, switchToNextHealthyServer]);
+  }, [activeStream]);
+
+  const handleNextServer = () => {
+    if (orderedStreams.length <= 1) return;
+    setActiveIndex((prev) => (prev + 1) % orderedStreams.length);
+    setReported(false);
+  };
 
   const handleReportBroken = async () => {
     if (reported || reporting || !activeStream) return;
@@ -166,20 +117,6 @@ export function DualVideoPlayer({
 
   return (
     <div className="space-y-4">
-      {/* Banner Notifikasi Auto-Fallback */}
-      {fallbackNotice && (
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
-          <span>{fallbackNotice}</span>
-          <button
-            type="button"
-            onClick={() => setFallbackNotice(null)}
-            className="text-[11px] font-bold text-amber-400 hover:underline shrink-0"
-          >
-            Tutup
-          </button>
-        </div>
-      )}
-
       {/* Container Layar Video 16:9 */}
       <div className="relative aspect-video w-full overflow-hidden rounded-2xl border border-white/10 bg-black shadow-2xl">
         {activeStream ? (
@@ -188,7 +125,6 @@ export function DualVideoPlayer({
               ref={videoRef}
               controls
               playsInline
-              onError={() => switchToNextHealthyServer(activeIndex, "gagal diputar")}
               className="h-full w-full bg-black"
             />
           ) : (
@@ -200,14 +136,19 @@ export function DualVideoPlayer({
                 </div>
               )}
               <iframe
-                key={`${activeStream.url}-${activeIndex}`}
+                key={`${activeStream.url}-${activeIndex}-${blockAdsPopup}`}
                 src={activeStream.url}
                 title={activeStream.label}
                 allowFullScreen
                 allow="autoplay; fullscreen; picture-in-picture"
                 referrerPolicy="no-referrer"
+                // Sandbox tanpa allow-popups memblokir redirect paksa ke Shopee / tab iklan baru
+                sandbox={
+                  blockAdsPopup
+                    ? "allow-scripts allow-same-origin allow-forms allow-presentation"
+                    : undefined
+                }
                 onLoad={() => setIsLoadingFrame(false)}
-                onError={() => switchToNextHealthyServer(activeIndex, "gagal dimuat")}
                 className="h-full w-full border-0"
               />
             </>
@@ -227,11 +168,27 @@ export function DualVideoPlayer({
             Pilih Server Streaming
           </div>
 
-          <div className="flex items-center gap-2">
-            {streams.length > 1 && (
+          <div className="flex flex-wrap items-center gap-2">
+            {!activeStream?.isHls && (
               <button
                 type="button"
-                onClick={() => switchToNextHealthyServer(activeIndex, "dilewati manual")}
+                onClick={() => setBlockAdsPopup((prev) => !prev)}
+                title="Matikan hanya jika player menolak memutar video"
+                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-semibold border transition ${
+                  blockAdsPopup
+                    ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                    : "bg-zinc-800 text-zinc-400 border-white/10"
+                }`}
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                {blockAdsPopup ? "Blokir Pop-up: ON" : "Blokir Pop-up: OFF"}
+              </button>
+            )}
+
+            {orderedStreams.length > 1 && (
+              <button
+                type="button"
+                onClick={handleNextServer}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-violet-500/15 text-violet-300 border border-violet-500/30 hover:bg-violet-500/25 px-2.5 py-1 text-[11px] font-semibold transition"
               >
                 <RefreshCw className="h-3 w-3" /> Server Berikutnya
@@ -261,33 +218,25 @@ export function DualVideoPlayer({
           </div>
         </div>
 
-        {streams.length > 0 && (
+        {orderedStreams.length > 0 && (
           <div className="flex flex-wrap gap-2">
-            {streams.map((stream, idx) => {
-              const isFailed = failedIndices.includes(idx);
-              const isActive = activeIndex === idx;
-
-              return (
-                <button
-                  key={`${stream.label}-${idx}`}
-                  type="button"
-                  onClick={() => {
-                    setActiveIndex(idx);
-                    setFallbackNotice(null);
-                    setReported(false);
-                  }}
-                  className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
-                    isActive
-                      ? "bg-violet-600 text-white shadow-[0_0_12px_rgba(124,58,237,0.5)]"
-                      : isFailed
-                      ? "bg-[#09090B]/60 text-zinc-500 border border-rose-500/20 line-through hover:text-zinc-300"
-                      : "bg-[#09090B] text-zinc-300 border border-white/10 hover:border-violet-500/40"
-                  }`}
-                >
-                  {stream.label}
-                </button>
-              );
-            })}
+            {orderedStreams.map((stream, idx) => (
+              <button
+                key={`${stream.label}-${idx}`}
+                type="button"
+                onClick={() => {
+                  setActiveIndex(idx);
+                  setReported(false);
+                }}
+                className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+                  activeIndex === idx
+                    ? "bg-violet-600 text-white shadow-[0_0_12px_rgba(124,58,237,0.5)]"
+                    : "bg-[#09090B] text-zinc-300 border border-white/10 hover:border-violet-500/40"
+                }`}
+              >
+                {stream.label}
+              </button>
+            ))}
           </div>
         )}
       </div>
