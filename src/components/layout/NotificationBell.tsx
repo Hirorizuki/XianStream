@@ -37,6 +37,7 @@ interface NotificationPayload {
     id: string;
     donghuaTitle: string;
     episodeNumber: number;
+    isMovie?: boolean;
     posterUrl: string | null;
     href: string;
     createdAt: string;
@@ -86,6 +87,25 @@ export function NotificationBell() {
 
   useEffect(() => {
     loadNotifications(false);
+
+    // Cek ulang otomatis setiap 90 detik & saat pengguna kembali membuka tab
+    const interval = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        loadNotifications(false);
+      }
+    }, 90_000);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        loadNotifications(false);
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
   }, []);
 
   useEffect(() => {
@@ -295,8 +315,12 @@ export function NotificationBell() {
                             <p className="text-xs font-bold text-zinc-100 truncate">
                               {rel.donghuaTitle}
                             </p>
-                            <p className="text-[11px] font-semibold text-violet-400">
-                              Episode {rel.episodeNumber}
+                            <p
+                              className={`text-[11px] font-semibold ${
+                                rel.isMovie ? "text-amber-400" : "text-violet-400"
+                              }`}
+                            >
+                              {rel.isMovie ? "Full Movie" : `Episode ${rel.episodeNumber}`}
                             </p>
                           </div>
                           <span className="text-[10px] text-zinc-500 shrink-0">
