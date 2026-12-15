@@ -11,6 +11,24 @@ interface DonghuaDetailPageProps {
   params: Promise<{ slug: string }>;
 }
 
+function normalizeSeriesSourceUrl(url: string): string {
+  if (/\/anime\//i.test(url)) return url;
+  try {
+    const parsed = new URL(url);
+    const cleanSlug = parsed.pathname
+      .replace(/^\/+|\/+$/g, "")
+      .replace(/-ep(?:isode)?-\d+.*$/i, "")
+      .replace(/-(?:indonesia|english|sub|subtitle).*$/i, "")
+      .replace(/-+$/, "");
+    if (cleanSlug) {
+      return `${parsed.origin}/anime/${cleanSlug}/`;
+    }
+  } catch {
+    // abaikan
+  }
+  return url;
+}
+
 export default async function DonghuaDetailPage({ params }: DonghuaDetailPageProps) {
   const { slug } = await params;
 
@@ -48,26 +66,33 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
   }
 
   // 3. Sinkronkan detail & daftar episode terbaru jika memiliki sourceUrl
-  const hasCorruptEpisodeNumber = donghua.episodes.some(
-    (ep) => !Number.isFinite(ep.episodeNumber) || ep.episodeNumber > 5000
-  );
+  const fixedSourceUrl = donghua.sourceUrl
+    ? normalizeSeriesSourceUrl(donghua.sourceUrl)
+    : null;
+
+  const hasCorruptData =
+    donghua.episodes.some(
+      (ep) => !Number.isFinite(ep.episodeNumber) || ep.episodeNumber > 5000
+    ) ||
+    /\b(Indonesia|English|Sub|Subtitle)\b/i.test(donghua.title) ||
+    (donghua.sourceUrl !== null && donghua.sourceUrl !== fixedSourceUrl);
 
   const shouldRefresh =
-    donghua.sourceUrl &&
+    fixedSourceUrl &&
     (!donghua.lastScrapedAt ||
       Date.now() - donghua.lastScrapedAt.getTime() > 1000 * 60 * 30 ||
       donghua.episodes.length === 0 ||
-      hasCorruptEpisodeNumber);
+      hasCorruptData);
 
-  if (shouldRefresh && donghua.sourceUrl) {
+  if (shouldRefresh && fixedSourceUrl) {
     try {
       const [detail, anilist] = await Promise.all([
-        scraperManager.getDetail(donghua.sourceUrl),
+        scraperManager.getDetail(fixedSourceUrl),
         donghua.anilistId ? Promise.resolve(null) : enrichWithAniList(donghua.title),
       ]);
 
-      // Jika sebelumnya ada episode corrupt (angka ribuan dari ID post), bersihkan dulu sebelum sync ulang
-      if (hasCorruptEpisodeNumber && detail.episodes.length > 0) {
+      // Jika sebelumnya ada episode corrupt, bersihkan dulu sebelum sync ulang
+      if (hasCorruptData && detail.episodes.length > 0) {
         await prisma.episode.deleteMany({
           where: { donghuaId: donghua.id },
         });
@@ -106,6 +131,7 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
       donghua = await prisma.donghua.update({
         where: { id: donghua.id },
         data: {
+          sourceUrl: fixedSourceUrl,
           title: detail.title || donghua.title,
           altTitle: detail.altTitle || donghua.altTitle,
           synopsis: detail.synopsis || donghua.synopsis,
@@ -133,7 +159,6 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
 
   const safeBanner = donghua.bannerUrl || safePoster;
 
-  // episodes diurutkan desc: index 0 = episode terbaru, index terakhir = episode paling awal
   const latestEpisode = donghua.episodes[0];
   const firstEpisode = donghua.episodes[donghua.episodes.length - 1];
 
