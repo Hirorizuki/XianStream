@@ -16,34 +16,57 @@ type ExtendedCatalogItem = ScrapedCatalogItem & {
 
 function parseCardMeta(item: ExtendedCatalogItem) {
   const rawBadge = (item.epBadge || "").trim();
+  const rawType = (item.type || "").trim();
   const isStatusText = /^(ongoing|completed|upcoming|hiatus|tamat)$/i.test(rawBadge);
 
-  // 1. Prioritaskan episodeNumber / latestEpisode untuk Badge Ungu
+  const isMovie =
+    /^movie$/i.test(rawType) ||
+    /^movie$/i.test(rawBadge) ||
+    /\bmovie\b/i.test(item.title || "") ||
+    /-movie(?:-|$)/i.test(item.slug || "") ||
+    /-movie(?:-|$)/i.test(item.url || "");
+
+  const typeLabel = isMovie ? "Movie" : rawType || "ONA";
+
+  // 1. Badge Bawah Poster (Movie vs Episode X)
   const directEp = item.episodeNumber ?? item.latestEpisode;
   let episodeBadge: string | null = null;
 
-  if (directEp !== undefined && directEp !== null && String(directEp).trim() !== "") {
-    const epStr = String(directEp).trim();
+  if (isMovie) {
+    episodeBadge = "Full Movie";
+  } else if (directEp !== undefined && directEp !== null && String(directEp).trim() !== "") {
+    const epStr = String(directEp).trim().replace(/\s*\[\d+\]/g, "");
     episodeBadge = /^ep(isode)?\b/i.test(epStr)
       ? epStr.replace(/^ep(isode)?\.?\s*/i, "Episode ")
       : `Episode ${epStr}`;
   } else if (rawBadge && !isStatusText) {
-    if (/^ep(isode)?\b/i.test(rawBadge)) {
-      episodeBadge = rawBadge.replace(/^ep(isode)?\.?\s*/i, "Episode ");
-    } else if (/^\d+/.test(rawBadge)) {
-      episodeBadge = `Episode ${rawBadge}`;
+    const cleanBadge = rawBadge.replace(/\s*\[\d+\]/g, "").trim();
+    if (/^ep(isode)?\b/i.test(cleanBadge)) {
+      episodeBadge = cleanBadge.replace(/^ep(isode)?\.?\s*/i, "Episode ");
+    } else if (/^\d+/.test(cleanBadge)) {
+      episodeBadge = `Episode ${cleanBadge}`;
     } else {
-      episodeBadge = rawBadge;
+      episodeBadge = cleanBadge;
     }
   }
 
-  // 2. Teks Bawah Judul khusus Status (Ongoing / Completed)
-  const rawStatus = item.status?.trim() || (isStatusText ? rawBadge : "");
-  const statusLabel = rawStatus
-    ? rawStatus.charAt(0).toUpperCase() + rawStatus.slice(1).toLowerCase()
-    : "Ongoing";
+  // 2. Status Bawah Judul (Ongoing / Completed / Hiatus)
+  const rawStatus =
+    item.status?.trim() ||
+    (isStatusText ? rawBadge : "") ||
+    (isMovie ? "Completed" : "Ongoing");
 
-  return { episodeBadge, statusLabel };
+  const normalizedStatus = rawStatus.toLowerCase();
+  const statusLabel =
+    normalizedStatus === "completed" || normalizedStatus === "tamat"
+      ? "Completed"
+      : normalizedStatus === "hiatus"
+      ? "Hiatus"
+      : normalizedStatus === "upcoming"
+      ? "Upcoming"
+      : "Ongoing";
+
+  return { isMovie, typeLabel, episodeBadge, statusLabel };
 }
 
 export function DonghuaCard({ item, rank }: DonghuaCardProps) {
@@ -51,7 +74,9 @@ export function DonghuaCard({ item, rank }: DonghuaCardProps) {
     ? `/api/image-proxy?url=${encodeURIComponent(item.cover)}`
     : "/images/placeholder-poster.webp";
 
-  const { episodeBadge, statusLabel } = parseCardMeta(item as ExtendedCatalogItem);
+  const { isMovie, typeLabel, episodeBadge, statusLabel } = parseCardMeta(
+    item as ExtendedCatalogItem
+  );
 
   return (
     <Link
@@ -78,16 +103,28 @@ export function DonghuaCard({ item, rank }: DonghuaCardProps) {
           </div>
         )}
 
-        {/* Type Badge */}
-        {item.type && !rank && (
-          <span className="absolute left-2.5 top-2.5 rounded-md bg-black/70 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-zinc-200 backdrop-blur-md border border-white/10">
-            {item.type}
+        {/* Type Badge (Movie vs ONA) */}
+        {typeLabel && !rank && (
+          <span
+            className={`absolute left-2.5 top-2.5 rounded-md px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider backdrop-blur-md border ${
+              isMovie
+                ? "bg-amber-500/90 text-zinc-950 border-amber-300/50 shadow"
+                : "bg-black/70 text-zinc-200 border-white/10"
+            }`}
+          >
+            {typeLabel}
           </span>
         )}
 
-        {/* Episode Badge Ungu */}
+        {/* Episode / Movie Badge Bawah */}
         {episodeBadge && (
-          <span className="absolute bottom-2.5 left-2.5 rounded-md bg-violet-600/90 px-2 py-0.5 text-[11px] font-bold text-white shadow">
+          <span
+            className={`absolute bottom-2.5 left-2.5 rounded-md px-2 py-0.5 text-[11px] font-bold shadow ${
+              isMovie
+                ? "bg-amber-500/95 text-zinc-950"
+                : "bg-violet-600/90 text-white"
+            }`}
+          >
             {episodeBadge}
           </span>
         )}
@@ -105,9 +142,21 @@ export function DonghuaCard({ item, rank }: DonghuaCardProps) {
         <h3 className="line-clamp-2 text-xs sm:text-sm font-semibold leading-snug text-zinc-100 group-hover:text-violet-300 transition-colors">
           {item.title}
         </h3>
-        <span className="mt-1.5 text-[10px] font-medium text-zinc-500">
-          Sub Indo • {statusLabel}
-        </span>
+        <div className="mt-1.5 flex items-center gap-1.5 text-[10px] font-medium text-zinc-500">
+          <span>Sub Indo</span>
+          <span>•</span>
+          <span
+            className={
+              statusLabel === "Completed"
+                ? "text-emerald-400 font-semibold"
+                : statusLabel === "Hiatus"
+                ? "text-amber-400 font-semibold"
+                : "text-violet-400 font-semibold"
+            }
+          >
+            {statusLabel}
+          </span>
+        </div>
       </div>
     </Link>
   );
