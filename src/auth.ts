@@ -80,8 +80,12 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   callbacks: {
     ...authConfig.callbacks,
     async jwt({ token, user, trigger, session }) {
+      const now = Date.now();
+      let shouldSyncDb = false;
+
       if (user?.id) {
         token.id = user.id;
+        shouldSyncDb = true;
       }
 
       if (trigger === "update" && session) {
@@ -90,10 +94,12 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         if (session.image !== undefined) token.picture = session.image;
         if (session.activeBorder !== undefined) token.activeBorder = session.activeBorder;
         if (session.ownedBorders !== undefined) token.ownedBorders = session.ownedBorders;
+        token.lastDbSync = now;
       }
 
-      // Sinkronkan data terbaru langsung dari Neon setiap kali token dibuat/diperbarui
-      if (token.id) {
+      // Sinkronkan DB hanya saat login pertama atau maksimal setiap 5 menit sekali
+      const lastSync = (token.lastDbSync as number) || 0;
+      if (token.id && (shouldSyncDb || now - lastSync > 5 * 60 * 1000)) {
         const dbUser = await prisma.user.findUnique({
           where: { id: token.id as string },
           select: {
@@ -128,6 +134,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           token.name = dbUser.name;
           token.picture = dbUser.image;
           token.activeBorder = dbUser.activeBorder;
+          token.lastDbSync = now;
         }
       }
 
