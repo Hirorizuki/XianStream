@@ -142,11 +142,21 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     },
     async session({ session, token }) {
       if (session.user) {
+        const rawBorder = token.activeBorder as string | undefined;
+        const validBorder =
+          rawBorder && ALL_BORDER_IDS.includes(rawBorder as (typeof ALL_BORDER_IDS)[number])
+            ? rawBorder
+            : "qi-condensation";
+
         session.user.id = (token.id as string) || "";
-        session.user.role = (token.role as string) || "USER";
+        session.user.role = (
+          token.role === "ADMIN" ? "ADMIN" : "USER"
+        ) as typeof session.user.role;
         session.user.username = (token.username as string) || null;
-        session.user.activeBorder = (token.activeBorder as string) || "qi-condensation";
-        session.user.ownedBorders = (token.ownedBorders as string[]) || ["qi-condensation"];
+        session.user.activeBorder = validBorder as typeof session.user.activeBorder;
+        session.user.ownedBorders = (
+          Array.isArray(token.ownedBorders) ? token.ownedBorders : ["qi-condensation"]
+        ) as typeof session.user.ownedBorders;
       }
       return session;
     },
