@@ -1,6 +1,6 @@
 import React from "react";
 import Link from "next/link";
-import { Search, Calendar, Flame, TrendingUp } from "lucide-react";
+import { Search, Calendar, Flame, TrendingUp, Film, CheckCircle2 } from "lucide-react";
 import { scraperManager } from "@/scrapers";
 import { prisma } from "@/lib/prisma";
 import { DonghuaCard } from "@/components/donghua/DonghuaCard";
@@ -36,20 +36,30 @@ export default async function ExplorePage({ searchParams }: ExplorePageProps) {
     scheduleGroups = await scraperManager.getSchedule();
   } else if (tab === "popular") {
     items = await scraperManager.getCatalog("popular", page);
+  } else if (tab === "movie") {
+    items = await scraperManager.getCatalog("movie", page);
+  } else if (tab === "completed") {
+    items = await scraperManager.getCatalog("completed", page);
   } else {
     items = await scraperManager.getCatalog("ongoing", page);
   }
 
-  // Simpan slug <-> sourceUrl hasil pencarian ke Neon PostgreSQL
   if (items.length > 0) {
     await Promise.allSettled(
-      items.map((item) =>
-        prisma.donghua.upsert({
+      items.map((item) => {
+        const isMovie =
+          tab === "movie" ||
+          /^movie$/i.test(item.type || "") ||
+          /^movie$/i.test(item.epBadge || "") ||
+          /\bmovie\b/i.test(item.title);
+
+        return prisma.donghua.upsert({
           where: { slug: item.slug },
           update: {
             sourceUrl: item.url,
             sourceName: item.source,
             posterUrl: item.cover || undefined,
+            ...(isMovie ? { type: "Movie" } : {}),
           },
           create: {
             slug: item.slug,
@@ -57,10 +67,10 @@ export default async function ExplorePage({ searchParams }: ExplorePageProps) {
             sourceUrl: item.url,
             sourceName: item.source,
             posterUrl: item.cover || null,
-            type: item.type || "ONA",
+            type: isMovie ? "Movie" : item.type || "ONA",
           },
-        })
-      )
+        });
+      })
     );
   }
 
@@ -106,6 +116,28 @@ export default async function ExplorePage({ searchParams }: ExplorePageProps) {
           }`}
         >
           <TrendingUp className="h-3.5 w-3.5" /> Terpopuler
+        </Link>
+
+        <Link
+          href="/explore?tab=movie"
+          className={`inline-flex items-center gap-1.5 shrink-0 rounded-full px-4 py-2 text-xs font-bold transition ${
+            tab === "movie"
+              ? "bg-amber-500 text-zinc-950"
+              : "bg-[#18181B] text-zinc-400 border border-white/10 hover:text-white"
+          }`}
+        >
+          <Film className="h-3.5 w-3.5" /> Movie
+        </Link>
+
+        <Link
+          href="/explore?tab=completed"
+          className={`inline-flex items-center gap-1.5 shrink-0 rounded-full px-4 py-2 text-xs font-bold transition ${
+            tab === "completed"
+              ? "bg-emerald-600 text-white"
+              : "bg-[#18181B] text-zinc-400 border border-white/10 hover:text-white"
+          }`}
+        >
+          <CheckCircle2 className="h-3.5 w-3.5" /> Tamat
         </Link>
 
         <Link
@@ -165,7 +197,16 @@ export default async function ExplorePage({ searchParams }: ExplorePageProps) {
           {items.length > 0 ? (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3.5 sm:gap-4">
               {items.map((item) => (
-                <DonghuaCard key={item.slug} item={item} />
+                <DonghuaCard
+                  key={item.slug}
+                  item={{
+                    ...item,
+                    status:
+                      tab === "completed" || tab === "movie"
+                        ? "Completed"
+                        : undefined,
+                  }}
+                />
               ))}
             </div>
           ) : (
