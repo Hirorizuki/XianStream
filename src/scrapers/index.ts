@@ -13,12 +13,12 @@ const providers: DonghuaScraperProvider[] = [donghiveProvider, animexinProvider]
 
 export const scraperManager = {
   getProviderByUrl(url: string): DonghuaScraperProvider {
-    return providers.find((p) => p.isMatchUrl(url)) || animexinProvider;
+    return providers.find((p) => p.isMatchUrl(url)) || donghiveProvider;
   },
 
   getProviderByName(source?: "animexin" | "donghive"): DonghuaScraperProvider {
-    if (source === "donghive") return donghiveProvider;
-    return animexinProvider;
+    if (source === "animexin") return animexinProvider;
+    return donghiveProvider;
   },
 
   async getCatalog(
