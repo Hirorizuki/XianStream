@@ -7,6 +7,8 @@ import { scraperManager } from "@/scrapers";
 import { enrichWithAniList } from "@/scrapers/anilist.provider";
 import { EpisodeList } from "@/components/donghua/EpisodeList";
 
+export const maxDuration = 30;
+
 interface DonghuaDetailPageProps {
   params: Promise<{ slug: string }>;
 }
@@ -43,8 +45,14 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
 
   // 2. Jika belum ada di DB, cari lewat scraper berdasarkan kata kunci slug
   if (!donghua) {
-    const searchHits = await scraperManager.search(slug.replace(/-/g, " "));
-    const matched = searchHits.find((item) => item.slug === slug) || searchHits[0];
+    let matched = null;
+    try {
+      const searchHits = await scraperManager.search(slug.replace(/-/g, " "));
+      matched = searchHits.find((item) => item.slug === slug) || searchHits[0] || null;
+    } catch (err) {
+      console.warn("[DonghuaDetail] Gagal mencari di scraper:", err);
+    }
+
     if (!matched) notFound();
 
     donghua = await prisma.donghua.upsert({
@@ -86,68 +94,92 @@ export default async function DonghuaDetailPage({ params }: DonghuaDetailPagePro
 
   if (shouldRefresh && fixedSourceUrl) {
     try {
-      const [detail, anilist] = await Promise.all([
-        scraperManager.getDetail(fixedSourceUrl),
-        donghua.anilistId ? Promise.resolve(null) : enrichWithAniList(donghua.title),
-      ]);
+      let activeSourceUrl = fixedSourceUrl;
+      let detail = null;
 
-      // Jika sebelumnya ada episode corrupt, bersihkan dulu sebelum sync ulang
-      if (hasCorruptData && detail.episodes.length > 0) {
-        await prisma.episode.deleteMany({
-          where: { donghuaId: donghua.id },
+      try {
+        detail = await scraperManager.getDetail(activeSourceUrl);
+      } catch {
+        // Jika URL tebakan /anime/slug/ gagal (404), cari URL asli lewat search
+        const cleanKeyword = donghua.title
+          .replace(/\b(Indonesia|English|Sub|Subtitle).*$/i, "")
+          .trim();
+        const fallbackHits = await scraperManager.search(cleanKeyword);
+        const found = fallbackHits[0];
+        if (found?.url) {
+          activeSourceUrl = found.url;
+          detail = await scraperManager.getDetail(activeSourceUrl);
+        }
+      }
+
+      if (detail) {
+        const anilist = donghua.anilistId
+          ? null
+          : await enrichWithAniList(detail.title || donghua.title).catch(() => null);
+
+        // Jika sebelumnya ada episode corrupt, bersihkan dulu sebelum sync ulang
+        if (hasCorruptData && detail.episodes.length > 0) {
+          await prisma.episode.deleteMany({
+            where: { donghuaId: donghua.id },
+          });
+        }
+
+        // Gunakan createMany (1 query cepat) untuk episode baru + update episode terbaru saja
+        if (detail.episodes.length > 0) {
+          await prisma.episode.createMany({
+            data: detail.episodes.map((ep) => ({
+              donghuaId: donghua!.id,
+              episodeNumber: ep.episodeNumber,
+              slug: ep.slug,
+              title: ep.title,
+              sourceUrl: ep.url,
+              releaseDateText: ep.date || null,
+            })),
+            skipDuplicates: true,
+          });
+
+          // Pastikan episode terbaru memiliki sourceUrl paling mutakhir
+          const newest = detail.episodes[0];
+          if (newest) {
+            await prisma.episode
+              .update({
+                where: {
+                  donghuaId_slug: {
+                    donghuaId: donghua.id,
+                    slug: newest.slug,
+                  },
+                },
+                data: {
+                  title: newest.title,
+                  sourceUrl: newest.url,
+                  releaseDateText: newest.date || undefined,
+                },
+              })
+              .catch(() => null);
+          }
+        }
+
+        donghua = await prisma.donghua.update({
+          where: { id: donghua.id },
+          data: {
+            sourceUrl: activeSourceUrl,
+            title: detail.title || donghua.title,
+            altTitle: detail.altTitle || donghua.altTitle,
+            synopsis: detail.synopsis || donghua.synopsis,
+            posterUrl: detail.cover || anilist?.coverUrl || donghua.posterUrl,
+            bannerUrl: anilist?.bannerUrl || donghua.bannerUrl,
+            anilistId: anilist?.anilistId || donghua.anilistId,
+            studio: anilist?.studio || detail.info["Studio"] || donghua.studio,
+            releaseYear: anilist?.releaseYear || donghua.releaseYear,
+            rating: detail.rating || anilist?.rating || donghua.rating,
+            lastScrapedAt: new Date(),
+          },
+          include: {
+            episodes: { orderBy: { episodeNumber: "desc" } },
+            genres: { include: { genre: true } },
+          },
         });
       }
-
-      // Simpan semua episode hasil scrape ke Neon PostgreSQL
-      if (detail.episodes.length > 0) {
-        await Promise.allSettled(
-          detail.episodes.map((ep) =>
-            prisma.episode.upsert({
-              where: {
-                donghuaId_slug: {
-                  donghuaId: donghua!.id,
-                  slug: ep.slug,
-                },
-              },
-              update: {
-                episodeNumber: ep.episodeNumber,
-                title: ep.title,
-                sourceUrl: ep.url,
-                releaseDateText: ep.date || undefined,
-              },
-              create: {
-                donghuaId: donghua!.id,
-                episodeNumber: ep.episodeNumber,
-                slug: ep.slug,
-                title: ep.title,
-                sourceUrl: ep.url,
-                releaseDateText: ep.date || null,
-              },
-            })
-          )
-        );
-      }
-
-      donghua = await prisma.donghua.update({
-        where: { id: donghua.id },
-        data: {
-          sourceUrl: fixedSourceUrl,
-          title: detail.title || donghua.title,
-          altTitle: detail.altTitle || donghua.altTitle,
-          synopsis: detail.synopsis || donghua.synopsis,
-          posterUrl: detail.cover || anilist?.coverUrl || donghua.posterUrl,
-          bannerUrl: anilist?.bannerUrl || donghua.bannerUrl,
-          anilistId: anilist?.anilistId || donghua.anilistId,
-          studio: anilist?.studio || detail.info["Studio"] || donghua.studio,
-          releaseYear: anilist?.releaseYear || donghua.releaseYear,
-          rating: detail.rating || anilist?.rating || donghua.rating,
-          lastScrapedAt: new Date(),
-        },
-        include: {
-          episodes: { orderBy: { episodeNumber: "desc" } },
-          genres: { include: { genre: true } },
-        },
-      });
     } catch (err) {
       console.warn("[DonghuaDetail] Gagal refresh scrape, menggunakan cache DB:", err);
     }
