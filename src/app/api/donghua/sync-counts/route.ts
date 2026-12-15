@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import {
   enrichCatalogBatch,
   PendingSyncItem,
@@ -54,7 +55,25 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    return NextResponse.json({ updated }, { status: 200 });
+    // Jika ada jumlah episode baru yang tersimpan, ganti cache halaman dengan data terbaru
+    if (Object.keys(updated).length > 0) {
+      try {
+        revalidatePath("/", "page");
+        revalidatePath("/explore", "page");
+      } catch {
+        // Abaikan jika dipanggil di luar konteks revalidasi
+      }
+    }
+
+    return NextResponse.json(
+      { updated },
+      {
+        status: 200,
+        headers: {
+          "Cache-Control": "no-store, max-age=0",
+        },
+      }
+    );
   } catch (error) {
     console.warn("[API sync-counts] Gagal menyinkronkan jumlah episode:", error);
     return NextResponse.json({ updated: {} }, { status: 200 });
