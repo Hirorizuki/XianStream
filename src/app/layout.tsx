@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Inter } from "next/font/google";
 import "./globals.css";
+import { SessionProvider } from "next-auth/react";
 import { InstallAppPrompt } from "@/components/layout/InstallAppPrompt";
 
 const inter = Inter({
@@ -40,8 +41,10 @@ export default function RootLayout({
       <body
         className={`${inter.className} min-h-screen bg-[#09090B] text-zinc-100 antialiased selection:bg-violet-600 selection:text-white`}
       >
-        {children}
-        <InstallAppPrompt />
+        <SessionProvider>
+          {children}
+          <InstallAppPrompt />
+        </SessionProvider>
       </body>
     </html>
   );
