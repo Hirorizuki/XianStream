@@ -68,14 +68,25 @@ export default async function ExplorePage({ searchParams }: ExplorePageProps) {
     const rawPageItems = await scraperManager.getCatalog(mode, page);
 
     if (page > 1) {
-      const prevPageItems = await scraperManager.getCatalog(mode, page - 1);
+      const [prevPageRes, firstPageRes] = await Promise.allSettled([
+        scraperManager.getCatalog(mode, page - 1),
+        page > 2 ? scraperManager.getCatalog(mode, 1) : Promise.resolve([]),
+      ]);
+
+      const prevPageItems =
+        prevPageRes.status === "fulfilled" ? prevPageRes.value : [];
+      const firstPageItems =
+        firstPageRes.status === "fulfilled" ? firstPageRes.value : [];
 
       if (rawPageItems.length === 0) {
-        // Sudah mentok: pertahankan daftar halaman sebelumnya dan matikan tombol Berikutnya
+        // Tidak ada donghua lagi: pertahankan item halaman sebelumnya & matikan Berikutnya
         items = prevPageItems;
         isLastPage = true;
-      } else if (isSameCatalogBatch(rawPageItems, prevPageItems)) {
-        // Sumber mengulang halaman sebelumnya: tandai mentok tanpa reset ke halaman 1
+      } else if (
+        isSameCatalogBatch(rawPageItems, prevPageItems) ||
+        isSameCatalogBatch(rawPageItems, firstPageItems)
+      ) {
+        // Sumber mengulang/mentok: tetap di halaman saat ini tanpa balik ke halaman 1
         items = rawPageItems;
         isLastPage = true;
       } else {
