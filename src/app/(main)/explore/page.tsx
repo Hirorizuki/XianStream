@@ -1,6 +1,15 @@
 import React from "react";
 import Link from "next/link";
-import { Search, Calendar, Flame, TrendingUp, Film, CheckCircle2 } from "lucide-react";
+import {
+  Search,
+  Calendar,
+  Flame,
+  TrendingUp,
+  Film,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+} from "lucide-react";
 import { scraperManager } from "@/scrapers";
 import { ScrapedCatalogItem, ScrapedScheduleGroup } from "@/scrapers/types";
 import { prisma } from "@/lib/prisma";
@@ -25,52 +34,61 @@ interface ExplorePageProps {
   searchParams: Promise<{ q?: string; tab?: string; page?: string }>;
 }
 
+function isSameCatalogBatch(
+  current: ScrapedCatalogItem[],
+  reference: ScrapedCatalogItem[]
+): boolean {
+  if (current.length === 0 || reference.length === 0) return false;
+  const refSlugs = new Set(reference.map((item) => item.slug));
+  return current.every((item) => refSlugs.has(item.slug));
+}
+
 export default async function ExplorePage({ searchParams }: ExplorePageProps) {
   const params = await searchParams;
   const query = params.q?.trim() || "";
   const tab = query ? "search" : params.tab || "ongoing";
-  const page = Math.max(1, Number(params.page || 1));
+  const page = Math.max(1, Number(params.page || 1) || 1);
 
   let items: ScrapedCatalogItem[] = [];
   let scheduleGroups: ScrapedScheduleGroup[] = [];
+  let isLastPage = false;
 
   if (query) {
     items = await scraperManager.search(query);
+    isLastPage = true;
   } else if (tab === "schedule") {
     scheduleGroups = await scraperManager.getSchedule();
-  } else if (tab === "popular") {
-    items = await scraperManager.getCatalog("popular", page);
-  } else if (tab === "movie") {
-    items = await scraperManager.getCatalog("movie", page);
-  } else if (tab === "completed") {
-    items = await scraperManager.getCatalog("completed", page);
+    isLastPage = true;
   } else {
-    items = await scraperManager.getCatalog("ongoing", page);
-  }
+    const mode =
+      tab === "popular" || tab === "movie" || tab === "completed"
+        ? tab
+        : "ongoing";
 
-  let hasNextPage = items.length >= 6;
-  if (!query && tab !== "schedule" && page > 1 && items.length > 0) {
-    try {
-      const mode =
-        tab === "popular" || tab === "movie" || tab === "completed"
-          ? tab
-          : "ongoing";
-      const firstPageItems = await scraperManager.getCatalog(mode, 1);
-      const firstSlugs = new Set<string>(
-        firstPageItems.map((i: ScrapedCatalogItem) => i.slug)
-      );
-      const allRepeated = items.every((i: ScrapedCatalogItem) =>
-        firstSlugs.has(i.slug)
-      );
-      if (allRepeated) {
-        hasNextPage = false;
+    const rawPageItems = await scraperManager.getCatalog(mode, page);
+
+    if (page > 1) {
+      const prevPageItems = await scraperManager.getCatalog(mode, page - 1);
+
+      if (rawPageItems.length === 0) {
+        // Sudah mentok: pertahankan daftar halaman sebelumnya dan matikan tombol Berikutnya
+        items = prevPageItems;
+        isLastPage = true;
+      } else if (isSameCatalogBatch(rawPageItems, prevPageItems)) {
+        // Sumber mengulang halaman sebelumnya: tandai mentok tanpa reset ke halaman 1
+        items = rawPageItems;
+        isLastPage = true;
+      } else {
+        items = rawPageItems;
+        isLastPage = rawPageItems.length < 6;
       }
-    } catch {
-      // Abaikan pengecekan halaman pertama jika gagal
+    } else {
+      items = rawPageItems;
+      isLastPage = rawPageItems.length === 0 || rawPageItems.length < 6;
     }
   }
 
-  if (items.length > 0) {
+  if (items.length > 0 && tab !== "schedule") {
     await Promise.allSettled(
       items.map((item: ScrapedCatalogItem) => {
         const isMovie =
@@ -272,25 +290,57 @@ export default async function ExplorePage({ searchParams }: ExplorePageProps) {
 
           {/* Pagination */}
           {!query && enrichedItems.length > 0 && (
-            <div className="flex items-center justify-center gap-3 pt-4">
-              {page > 1 && (
-                <Link
-                  href={`/explore?tab=${tab}&page=${page - 1}`}
-                  className="rounded-xl border border-white/10 bg-[#18181B] px-4 py-2 text-xs font-semibold text-zinc-200 hover:border-violet-500"
-                >
-                  Sebelumnya
-                </Link>
-              )}
-              <span className="text-xs font-bold text-violet-400">
-                Halaman {page}
-              </span>
-              {hasNextPage && (
-                <Link
-                  href={`/explore?tab=${tab}&page=${page + 1}`}
-                  className="rounded-xl border border-white/10 bg-[#18181B] px-4 py-2 text-xs font-semibold text-zinc-200 hover:border-violet-500"
-                >
-                  Berikutnya
-                </Link>
+            <div className="flex flex-col items-center justify-center gap-2 pt-4">
+              <div className="flex items-center justify-center gap-3">
+                {page > 1 ? (
+                  <Link
+                    href={`/explore?tab=${tab}&page=${page - 1}`}
+                    className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-[#18181B] px-4 py-2 text-xs font-semibold text-zinc-200 hover:border-violet-500 transition"
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                    Sebelumnya
+                  </Link>
+                ) : (
+                  <button
+                    type="button"
+                    disabled
+                    aria-disabled="true"
+                    className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-[#18181B] px-4 py-2 text-xs font-semibold text-zinc-500 opacity-40 cursor-not-allowed"
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                    Sebelumnya
+                  </button>
+                )}
+
+                <span className="min-w-[84px] text-center text-xs font-bold text-violet-400">
+                  Halaman {page}
+                </span>
+
+                {isLastPage ? (
+                  <button
+                    type="button"
+                    disabled
+                    aria-disabled="true"
+                    className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-[#18181B] px-4 py-2 text-xs font-semibold text-zinc-500 opacity-40 cursor-not-allowed"
+                  >
+                    Berikutnya
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                ) : (
+                  <Link
+                    href={`/explore?tab=${tab}&page=${page + 1}`}
+                    className="inline-flex items-center gap-1 rounded-xl border border-violet-500/40 bg-[#18181B] px-4 py-2 text-xs font-semibold text-zinc-200 hover:border-violet-400 transition"
+                  >
+                    Berikutnya
+                    <ChevronRight className="h-4 w-4" />
+                  </Link>
+                )}
+              </div>
+
+              {isLastPage && (
+                <p className="text-[11px] text-zinc-500">
+                  Sudah mencapai halaman terakhir
+                </p>
               )}
             </div>
           )}
