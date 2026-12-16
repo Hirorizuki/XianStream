@@ -39,8 +39,20 @@ function isSameCatalogBatch(
   reference: ScrapedCatalogItem[]
 ): boolean {
   if (current.length === 0 || reference.length === 0) return false;
-  const refSlugs = new Set(reference.map((item) => item.slug));
-  return current.every((item) => refSlugs.has(item.slug));
+
+  const currentSlugs = current.map((item) => item.slug);
+  const refSlugs = reference.map((item) => item.slug);
+
+  if (
+    currentSlugs.length === refSlugs.length &&
+    currentSlugs.every((slug, idx) => slug === refSlugs[idx])
+  ) {
+    return true;
+  }
+
+  const refSet = new Set(refSlugs);
+  const overlapCount = currentSlugs.filter((slug) => refSet.has(slug)).length;
+  return overlapCount === currentSlugs.length;
 }
 
 export default async function ExplorePage({ searchParams }: ExplorePageProps) {
@@ -70,7 +82,7 @@ export default async function ExplorePage({ searchParams }: ExplorePageProps) {
     if (page > 1) {
       const [prevPageRes, firstPageRes] = await Promise.allSettled([
         scraperManager.getCatalog(mode, page - 1),
-        page > 2 ? scraperManager.getCatalog(mode, 1) : Promise.resolve([]),
+        scraperManager.getCatalog(mode, 1),
       ]);
 
       const prevPageItems =
@@ -79,14 +91,12 @@ export default async function ExplorePage({ searchParams }: ExplorePageProps) {
         firstPageRes.status === "fulfilled" ? firstPageRes.value : [];
 
       if (rawPageItems.length === 0) {
-        // Tidak ada donghua lagi: pertahankan item halaman sebelumnya & matikan Berikutnya
         items = prevPageItems;
         isLastPage = true;
       } else if (
         isSameCatalogBatch(rawPageItems, prevPageItems) ||
         isSameCatalogBatch(rawPageItems, firstPageItems)
       ) {
-        // Sumber mengulang/mentok: tetap di halaman saat ini tanpa balik ke halaman 1
         items = rawPageItems;
         isLastPage = true;
       } else {
